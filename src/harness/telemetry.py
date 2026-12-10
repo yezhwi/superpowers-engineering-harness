@@ -83,8 +83,8 @@ def _normalize_usage(report: dict) -> AgentUsage:
 
 def _previous(harness_dir: Path, task: dict) -> dict:
     try:
-        data = json.loads((harness_dir / "telemetry.json").read_text())
-    except (OSError, json.JSONDecodeError):
+        data = json.loads((harness_dir / "telemetry.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return {}
     if not isinstance(data, dict) or data.get("task_id") != (
         task.get("task") or {}
@@ -129,7 +129,7 @@ def report_provider_usage(
 
 def _current_task(harness_dir: Path) -> dict:
     try:
-        task = yaml.safe_load((harness_dir / "current-task.yaml").read_text())
+        task = yaml.safe_load((harness_dir / "current-task.yaml").read_text(encoding="utf-8"))
         task_id = task["task"]["id"]
         # Legacy templates allow null IDs for local telemetry, never host ingest.
         if task_id is not None and (not isinstance(task_id, str) or not task_id):

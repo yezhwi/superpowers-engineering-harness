@@ -145,7 +145,7 @@ def validate_corpus(corpus: Path) -> list[dict]:
             if not directory.is_dir():
                 continue
             for path in sorted(directory.glob("*.yaml")):
-                data = yaml.safe_load(path.read_text())
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
                 required = {
                     "id",
                     "level",
@@ -419,7 +419,7 @@ def validate_architecture_corpus(corpus: Path) -> list[dict]:
                     raise ValueError
                 rows.append(
                     _validate_architecture_fixture(
-                        yaml.safe_load(path.read_text()), directory.name
+                        yaml.safe_load(path.read_text(encoding="utf-8")), directory.name
                     )
                 )
         if len({row["id"] for row in rows}) != len(rows):
@@ -459,7 +459,7 @@ def _validate_architecture_experiment_fixtures(
                 raise ValueError
             rows.append(
                 _validate_architecture_fixture(
-                    yaml.safe_load(path.read_text()), directory_name
+                    yaml.safe_load(path.read_text(encoding="utf-8")), directory_name
                 )
             )
         if len({row["id"] for row in rows}) != len(rows):
@@ -585,7 +585,7 @@ def _architecture_artifact(
     path: Path, fixture: dict, arm: str, experiment: str
 ) -> dict | None:
     try:
-        artifact = json.loads(path.read_text())
+        artifact = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     if not _exact_keys(
@@ -885,7 +885,7 @@ def _experiment_status(experiment: str, baseline: dict, adaptive: dict) -> str:
 
 def _architecture_run_count(path: Path) -> int:
     try:
-        document = json.loads(path.read_text())
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return 0
     runs = document.get("runs") if isinstance(document, dict) else None
@@ -1063,8 +1063,8 @@ def compare_architecture_experiment(
 
 def _artifact_data(path: Path, fixture_id: str, mode: str) -> dict | None:
     try:
-        data = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     if (
         not isinstance(data, dict)
@@ -1276,7 +1276,7 @@ def _usage_attempts(row: dict, mode: str) -> list[dict]:
 def compare_benchmarks(fixtures: Path, baseline: Path, adaptive: Path) -> dict:
     rows = []
     for path in sorted(fixtures.glob("*.yaml")):
-        fixture = yaml.safe_load(path.read_text())
+        fixture = yaml.safe_load(path.read_text(encoding="utf-8"))
         if (
             not isinstance(fixture, dict)
             or not isinstance(fixture.get("id"), str)
@@ -1422,10 +1422,10 @@ def evaluate_acceptance(report: dict, fixtures: list[dict]) -> dict:
 
 
 def run_benchmarks(fixtures: Path, telemetry: Path) -> dict:
-    data = json.loads(telemetry.read_text())
+    data = json.loads(telemetry.read_text(encoding="utf-8"))
     rows = []
     for path in sorted(fixtures.glob("*.yaml")):
-        fixture = yaml.safe_load(path.read_text())
+        fixture = yaml.safe_load(path.read_text(encoding="utf-8"))
         required = {"id", "risk_level", "expected_profile", "expected_gate"}
         if not isinstance(fixture, dict) or required - set(fixture):
             raise ValueError(f"BENCHMARK_FIXTURE_INVALID: {path}")

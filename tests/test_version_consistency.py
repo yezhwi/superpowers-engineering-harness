@@ -195,3 +195,42 @@ def test_root_skill_parity_and_no_stray_leading_space_or_empty_legacy_dirs():
         or (entry.name in {"schemas", "templates"} and entry.is_dir() and not any(entry.iterdir()))
     ]
     assert stray == []
+
+
+def test_github_actions_ci_workflow_and_src_utf8_text_io_discipline():
+    import ast
+
+    import yaml
+
+    workflow_path = REPO / ".github" / "workflows" / "ci.yml"
+    assert workflow_path.is_file()
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict) and "jobs" in workflow
+    raw_workflow = workflow_path.read_text(encoding="utf-8")
+    assert "macos-" in raw_workflow
+    assert "setuptools>=77.0.3" in raw_workflow
+    assert "wheel" in raw_workflow
+    assert "--no-build-isolation" in raw_workflow
+    assert "ruff check" in raw_workflow
+    assert "pytest" in raw_workflow
+    assert "test_wheel_isolation.py" in raw_workflow
+
+    missing_utf8 = []
+    for path in sorted((REPO / "src" / "harness").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"read_text", "write_text"}
+            ):
+                if isinstance(node.func.value, ast.Name) and node.func.value.id == "source_access":
+                    continue
+                pos_limit = 2 if node.func.attr == "write_text" else 1
+                has_enc = (
+                    any(kw.arg == "encoding" for kw in node.keywords)
+                    or len(node.args) >= pos_limit
+                )
+                if not has_enc:
+                    missing_utf8.append(f"{path.relative_to(REPO)}:{node.lineno}: {node.func.attr}")
+    assert missing_utf8 == []

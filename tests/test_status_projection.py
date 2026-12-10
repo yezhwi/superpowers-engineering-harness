@@ -11,7 +11,6 @@ import test_context_builder
 import yaml
 from test_cli_task_recovery import make_repo, run_cli
 
-
 harness = test_context_builder.harness
 
 
@@ -550,3 +549,82 @@ def test_projection_marks_missing_evidence_missing(tmp_path: Path):
 
     assert projection.status is EvidenceStatus.MISSING
     assert projection.code == "EVIDENCE_MISSING"
+
+
+def test_status_has_no_blind_except_and_reports_corrupt_decisions_explicitly(
+    tmp_path, monkeypatch, capsys
+):
+    from harness import decision, harness_status
+
+    lint = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--select", "BLE001", "src/harness/harness_status.py"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert lint.returncode == 0, lint.stdout + lint.stderr
+
+    repo = make_repo(tmp_path)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
+
+    dec_dir = repo / ".harness" / "decisions"
+    dec_dir.mkdir(exist_ok=True)
+    (dec_dir / "DEC-001.yaml").write_text(":::corrupt-yaml:::\n", encoding="utf-8")
+    fnd_dir = repo / ".harness" / "findings"
+    fnd_dir.mkdir(exist_ok=True)
+    (fnd_dir / "FND-001.yaml").write_text(":::corrupt-finding:::\n", encoding="utf-8")
+
+    result = run_cli(repo, "status")
+    assert result.returncode == 0, result.stderr
+    assert "Decisions" in result.stdout
+    assert "decisions invalid/unreadable" in result.stdout.lower()
+    assert "findings invalid/unreadable" in result.stdout.lower()
+
+    # Corrupt decisions/index.yaml alone (with no corrupt DEC-*.yaml) must also warn
+    (dec_dir / "DEC-001.yaml").unlink()
+    (dec_dir / "index.yaml").write_text(":::corrupt-index:::\n", encoding="utf-8")
+    result_index = run_cli(repo, "status")
+    assert result_index.returncode == 0, result_index.stderr
+    assert "decisions invalid/unreadable" in result_index.stdout.lower()
+    (dec_dir / "index.yaml").unlink()
+    (fnd_dir / "FND-001.yaml").unlink()
+
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        dec_dir.chmod(0o000)
+        fnd_dir.chmod(0o000)
+        try:
+            result_perm = run_cli(repo, "status")
+            assert result_perm.returncode == 0, result_perm.stderr
+            assert "decisions invalid/unreadable" in result_perm.stdout.lower()
+            assert "findings invalid/unreadable" in result_perm.stdout.lower()
+        finally:
+            dec_dir.chmod(0o755)
+            fnd_dir.chmod(0o755)
+
+    # Non-directory file at .harness/findings or .harness/decisions must warn
+    dec_dir.rmdir()
+    fnd_dir.rmdir()
+    dec_dir.write_text("not-a-dir", encoding="utf-8")
+    fnd_dir.write_text("not-a-dir", encoding="utf-8")
+    result_nondir = run_cli(repo, "status")
+    assert result_nondir.returncode == 0, result_nondir.stderr
+    assert "decisions invalid/unreadable" in result_nondir.stdout.lower()
+    assert "findings invalid/unreadable" in result_nondir.stdout.lower()
+    dec_dir.unlink()
+    fnd_dir.unlink()
+    dec_dir.mkdir()
+    fnd_dir.mkdir()
+
+    # Programmer bug (e.g. AttributeError) must NOT be silently swallowed by _render
+    def programmer_bug(_h):
+        raise AttributeError("unexpected internal bug")
+
+    monkeypatch.setattr(decision, "load_decisions", programmer_bug)
+    monkeypatch.chdir(repo)
+    with pytest.raises(AttributeError, match="unexpected internal bug"):
+        harness_status.main(["--harness-dir", str(repo / ".harness")])
+    capsys.readouterr()

@@ -63,3 +63,113 @@ def test_batches_command_reports_affected_work_without_partial_done(tmp_path, ca
     assert body["partial_done"] is False
     assert body["historical_obligations"] == ["TASK-115"]
     assert body["increment_complete"] is False
+
+
+def test_review_session_and_batches_reject_symlinks_duplicate_keys_and_non_objects(
+    tmp_path, capsys
+):
+    real = tmp_path / "real.json"
+    real.write_text(
+        json.dumps(
+            {
+                "budget_seconds": 10,
+                "budget_calls": 2,
+                "budget_tokens": 100,
+                "required_paths": ["src/a.py"],
+                "reviewed_paths": ["src/a.py"],
+                "usage": [{"seconds": 1, "calls": 1, "tokens": 1}],
+                "verdict": "PASS",
+            }
+        ),
+        encoding="utf-8",
+    )
+    symlink = tmp_path / "link.json"
+    symlink.symlink_to(real)
+
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    nested = real_dir / "nested.json"
+    nested.write_text(real.read_text(encoding="utf-8"), encoding="utf-8")
+    symlink_dir = tmp_path / "symlink_dir"
+    symlink_dir.symlink_to(real_dir)
+    via_symlink_dir = symlink_dir / "nested.json"
+
+    duplicate = tmp_path / "dup.json"
+    duplicate.write_text(
+        '{"batches": [], "batches": [], "budget_seconds": 10, "budget_calls": 2, '
+        '"budget_tokens": 100, "required_paths": [], "reviewed_paths": [], "usage": [], "verdict": "PASS"}',
+        encoding="utf-8",
+    )
+
+    non_object = tmp_path / "list.json"
+    non_object.write_text("[]", encoding="utf-8")
+
+    non_finite = tmp_path / "nan.json"
+    non_finite.write_text(
+        '{"batches": [], "budget_seconds": 10, "budget_calls": 2, "budget_tokens": 100, '
+        '"required_paths": [], "reviewed_paths": [], "usage": [], "verdict": "PASS", "extra": NaN}',
+        encoding="utf-8",
+    )
+
+    secret_malformed = tmp_path / "secret.json"
+    secret_malformed.write_text(
+        '{"batches": "TOP_SECRET_RAW_CONTENT_999", "receipts": ["TOP_SECRET_RAW_CONTENT_999"]}',
+        encoding="utf-8",
+    )
+
+    oversized = tmp_path / "oversized.json"
+    oversized.write_bytes(b'{"padding":"' + (b"x" * (16 * 1024 * 1024 + 32)) + b'"}')
+
+    overflow_float = tmp_path / "overflow.json"
+    overflow_float.write_text(
+        '{"batches": [], "budget_seconds": 1e309, "budget_calls": 2, "budget_tokens": 100, '
+        '"required_paths": [], "reviewed_paths": [], "usage": [], "verdict": "PASS"}',
+        encoding="utf-8",
+    )
+
+    for fn in (_review_session, _review_batches):
+        for candidate in (
+            symlink,
+            via_symlink_dir,
+            duplicate,
+            non_object,
+            non_finite,
+            overflow_float,
+            secret_malformed,
+            oversized,
+        ):
+            assert fn(candidate) == 2, (fn.__name__, candidate.name)
+            captured = capsys.readouterr()
+            assert captured.out == ""
+            assert captured.err != ""
+            assert "TOP_SECRET_RAW_CONTENT_999" not in captured.err
+
+    for bad_session in (
+        {"budget_seconds": 10, "budget_calls": 2, "budget_tokens": 100, "required_paths": [], "verdict": []},
+        {"budget_seconds": 10, "budget_calls": 2, "budget_tokens": 100, "required_paths": [], "switches": "bad"},
+        {"budget_seconds": 10, "budget_calls": 2, "budget_tokens": 100, "required_paths": [], "switches": True},
+        {"budget_seconds": 10, "budget_calls": 2, "budget_tokens": 100, "required_paths": [], "switches": -1},
+    ):
+        bad_path = tmp_path / "bad_session.json"
+        bad_path.write_text(json.dumps(bad_session), encoding="utf-8")
+        assert _review_session(bad_path) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert captured.err != ""
+
+    import subprocess
+
+    from harness.cli import main as cli_main
+
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    old_cwd = tmp_path.cwd()
+    try:
+        import os
+
+        os.chdir(tmp_path)
+        assert cli_main(["review", "session", "--file", str(symlink)]) == 2
+        capsys.readouterr()
+        assert cli_main(["review", "batches", "--file", str(via_symlink_dir)]) == 2
+        capsys.readouterr()
+    finally:
+        os.chdir(old_cwd)

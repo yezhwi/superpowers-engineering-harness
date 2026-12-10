@@ -43,7 +43,7 @@ def _require_task(harness_dir: Path) -> None:
 
 def _read(path: Path) -> dict:
     try:
-        document = yaml.safe_load(path.read_text())
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ContextBuildError(
             "INVALID_HARNESS_STATE",

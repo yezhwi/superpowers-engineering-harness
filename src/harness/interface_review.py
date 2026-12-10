@@ -25,8 +25,8 @@ def _load_existing_findings(findings_dir: Path) -> list[dict]:
     findings = []
     for path in sorted(findings_dir.glob("FND-*.yaml")):
         try:
-            finding = yaml.safe_load(path.read_text())
-        except (OSError, yaml.YAMLError) as exc:
+            finding = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise ValueError("INTERFACE_FINDING_INVALID") from exc
         if not isinstance(finding, dict):
             raise ValueError("INTERFACE_FINDING_INVALID")
@@ -53,8 +53,8 @@ def _write_review_locked(
     harness_dir: Path, source: Path, *, task_id: str, base_ref: str | None
 ) -> Path:
     try:
-        review = yaml.safe_load(source.read_text())
-    except (OSError, yaml.YAMLError) as exc:
+        review = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         raise ValueError("INTERFACE_REVIEW_INVALID") from exc
     if not isinstance(review, dict) or review.get("task") != task_id:
         raise ValueError("INTERFACE_REVIEW_TASK_INVALID")
@@ -116,10 +116,12 @@ def _write_review_locked(
         mapping[local_id or finding_id] = finding_id
 
     current = snapshot()
-    task = yaml.safe_load((harness_dir / "current-task.yaml").read_text()) or {}
+    task = yaml.safe_load((harness_dir / "current-task.yaml").read_text(encoding="utf-8")) or {}
     impact_path = harness_dir / "impact.yaml"
     impact_doc = (
-        yaml.safe_load(impact_path.read_text()) if impact_path.exists() else {}
+        yaml.safe_load(impact_path.read_text(encoding="utf-8"))
+        if impact_path.exists()
+        else {}
     ) or {}
     files, contract_refs = project_typed_scope(
         task if isinstance(task, dict) else {},

@@ -11,6 +11,8 @@ Exit codes:
 """
 
 import argparse
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -38,8 +40,8 @@ def _load(harness_dir: Path):
         print(f"INVALID_HARNESS_STATE: missing {path}", file=sys.stderr)
         return None
     try:
-        data = yaml.safe_load(path.read_text())
-    except yaml.YAMLError as exc:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (UnicodeError, yaml.YAMLError) as exc:
         print(f"INVALID_HARNESS_STATE: bad YAML: {exc}", file=sys.stderr)
         return None
     if not isinstance(data, dict):
@@ -101,7 +103,8 @@ def _validate(data, harness_dir: Path, view=None) -> bool:
 
 def _current_view(harness_dir: Path):
     """One workspace walk and one Gate admission for this status render."""
-    from .quality_gate import assess_gate
+    from .evidence_validator import EvidenceValidationError
+    from .quality_gate import AlignmentRepairRequired, InvalidHarnessState, assess_gate
 
     workspace = None
     try:
@@ -114,7 +117,17 @@ def _current_view(harness_dir: Path):
             allow_preflight=True,
             workspace=workspace,
         )
-    except Exception as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+        WorkspaceError,
+        AlignmentRepairRequired,
+        EvidenceValidationError,
+        InvalidHarnessState,
+    ) as exc:
         return workspace, None, exc
     return workspace, assessment, None
 
@@ -179,21 +192,44 @@ def _verification_summary(rows, harness_dir: Path) -> dict[str, tuple[str, str |
     return summary
 
 
-def _live_findings(data, harness_dir: Path) -> dict:
+def _probe_record_directory(directory: Path) -> bool:
     try:
-        from .quality_gate import OPEN_FINDING_STATUSES, load_findings
+        info = os.lstat(directory)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        raise OSError(f"{directory} is not a directory")
+    os.listdir(directory)
+    return True
 
+
+def _findings_projection(data, harness_dir: Path) -> tuple[dict, str | None]:
+    from .quality_gate import (
+        OPEN_FINDING_STATUSES,
+        InvalidHarnessState,
+        load_findings,
+    )
+
+    try:
         counts = {"critical": 0, "major": 0, "minor": 0}
-        for finding in load_findings(harness_dir / "findings"):
-            severity = finding.get("severity")
-            if (
-                severity in counts
-                and finding.get("status") in OPEN_FINDING_STATUSES
-            ):
-                counts[severity] += 1
-        return {**data["findings"], **counts}
-    except Exception:
-        return data["findings"]
+        if _probe_record_directory(harness_dir / "findings"):
+            for finding in load_findings(harness_dir / "findings"):
+                severity = finding.get("severity")
+                if (
+                    severity in counts
+                    and finding.get("status") in OPEN_FINDING_STATUSES
+                ):
+                    counts[severity] += 1
+        return {**data["findings"], **counts}, None
+    except (
+        InvalidHarnessState,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+    ):
+        return data["findings"], "invalid/unreadable"
 
 
 def _live_gate(data, view) -> dict:
@@ -211,7 +247,7 @@ def _live_gate(data, view) -> dict:
 
 
 def _render(data, harness_dir: Path, view) -> str:
-    find = _live_findings(data, harness_dir)
+    find, findings_warning = _findings_projection(data, harness_dir)
     gate = _live_gate(data, view)
     rows = _evidence_rows(harness_dir, view[0])
     summary = _verification_summary(rows, harness_dir)
@@ -245,19 +281,47 @@ def _render(data, harness_dir: Path, view) -> str:
             f"  Critical   {find.get('critical', 0)}",
             f"  Major      {find.get('major', 0)}",
             f"  Minor      {find.get('minor', 0)}",
+        ]
+    )
+    if findings_warning:
+        lines.append(f"  Warning    findings {findings_warning}")
+    lines.extend(
+        [
             "",
             f"Gate         {gate.get('status', 'unknown')}",
         ]
     )
-    try:
-        from .decision import active_decisions, load_decisions
+    from .decision import load_decision_index, load_decisions
 
+    decisions_warning = None
+    try:
+        if _probe_record_directory(harness_dir / "decisions"):
+            load_decision_index(harness_dir)
         decisions = load_decisions(harness_dir)
-        active = active_decisions(harness_dir)
-    except Exception:
+        active = [
+            record
+            for record in decisions
+            if record["status"] == "ACCEPTED" and record["superseded_by"] is None
+        ]
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+    ):
         decisions = []
         active = []
-    if decisions:
+        decisions_warning = "invalid/unreadable"
+    if decisions_warning:
+        lines.extend(
+            [
+                "",
+                "Decisions",
+                f"  Warning    decisions {decisions_warning}",
+            ]
+        )
+    elif decisions:
         lines.extend(
             [
                 "",
@@ -271,13 +335,18 @@ def _render(data, harness_dir: Path, view) -> str:
             for record in active
         )
     try:
-        impact = yaml.safe_load((harness_dir / "impact.yaml").read_text()) or {}
+        impact = yaml.safe_load((harness_dir / "impact.yaml").read_text(encoding="utf-8")) or {}
+        raw_interfaces = (
+            impact.get("impact", {}).get("interfaces", [])
+            if isinstance(impact, dict) and isinstance(impact.get("impact"), dict)
+            else []
+        )
         interfaces = [
             item
-            for item in impact.get("impact", {}).get("interfaces", [])
-            if item.get("visibility") == "external"
+            for item in (raw_interfaces if isinstance(raw_interfaces, list) else [])
+            if isinstance(item, dict) and item.get("visibility") == "external"
         ]
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeError, yaml.YAMLError):
         interfaces = []
     if interfaces:
         compatibility = ", ".join(

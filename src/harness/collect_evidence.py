@@ -364,7 +364,7 @@ def _load_npm_script(cwd: Path, name: str) -> str | None:
     if not package.is_file():
         return None
     try:
-        document = json.loads(package.read_text())
+        document = json.loads(package.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     scripts = document.get("scripts")

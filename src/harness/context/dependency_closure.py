@@ -174,7 +174,7 @@ def assert_trusted_closure(
         path = _module_path(root, module)
         if path is None:
             continue
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         if module in adapters:
             continue
         for dependency in _imports(tree, module):

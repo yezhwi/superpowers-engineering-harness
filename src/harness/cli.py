@@ -53,32 +53,60 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _storage_input(path):
-    """Bounded no-follow JSON input; never echo source contents or locations."""
-    from harness import source_access
+def _read_cli_json_object(
+    path: Path,
+    *,
+    error_cls: type[Exception],
+    error_code: str,
+    max_bytes: int = 16 * 1024 * 1024,
+) -> dict:
+    """Bounded no-follow UTF-8 JSON object loader; never echo raw input bytes."""
+    import math
 
-    from .storage import StorageError
+    from harness import source_access
 
     def unique(items):
         result = {}
         for key, value in items:
             if key in result:
-                raise ValueError('duplicate input key')
+                raise ValueError("duplicate input key")
             result[key] = value
         return result
 
     def invalid_constant(_value):
-        raise ValueError('nonfinite input')
+        raise ValueError("nonfinite input")
+
+    def finite_float(text: str) -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite input")
+        return value
 
     try:
-        path = Path(path).absolute()
-        raw = source_access.read_regular_snapshot_beneath(path, Path(path.anchor), max_bytes=16 * 1024 * 1024)
-        value = json.loads(raw.content, object_pairs_hook=unique, parse_constant=invalid_constant)
-        if not isinstance(value, dict):
-            raise TypeError('input must be object')
-        return value
-    except (OSError, ValueError, TypeError, UnicodeError, RecursionError) as error:
-        raise StorageError('STORE_PLAN_STALE') from error
+        target = Path(path).absolute()
+        raw = source_access.read_regular_snapshot_beneath(
+            target, Path(target.anchor), max_bytes=max_bytes
+        )
+        document = json.loads(
+            raw.content.decode("utf-8"),
+            object_pairs_hook=unique,
+            parse_constant=invalid_constant,
+            parse_float=finite_float,
+        )
+        if not isinstance(document, dict):
+            raise TypeError("input must be object")
+        return document
+    except (OSError, UnicodeError, ValueError, TypeError, RecursionError) as exc:
+        raise error_cls(error_code) from exc
+
+
+def _storage_input(path):
+    """Bounded no-follow JSON input; never echo source contents or locations."""
+    from .storage import StorageError
+
+    return _read_cli_json_object(
+        Path(path), error_cls=StorageError, error_code="STORE_PLAN_STALE"
+    )
 
 
 def _storage_output(value):
@@ -770,10 +798,15 @@ def _main(argv=None) -> int:
             value = getattr(args, attribute)
             if value is not None:
                 setattr(args, attribute, str((invocation_dir / value).absolute()))
+    no_resolve_source = args.subcommand == "review" and getattr(
+        args, "review_command", None
+    ) in {"session", "batches"}
     for attribute in ("source_file", "fixtures", "baseline", "adaptive", "corpus"):
         value = getattr(args, attribute, None)
         if value is not None:
-            setattr(args, attribute, str((invocation_dir / value).resolve()))
+            candidate = invocation_dir / value
+            resolved = candidate.absolute() if (attribute == "source_file" and no_resolve_source) else candidate.resolve()
+            setattr(args, attribute, str(resolved))
     if args.subcommand not in {"init", "benchmark", "explain"}:
         try:
             os.chdir(find_git_root(invocation_dir))
@@ -1044,9 +1077,31 @@ def _review_session(path: Path) -> int:
     from harness.review_session import ReviewSessionError, conclude_document
 
     try:
-        document = json.loads(path.read_text())
-        result = conclude_document(document)
-    except (OSError, json.JSONDecodeError, ReviewSessionError) as exc:
+        document = _read_cli_json_object(
+            path,
+            error_cls=ReviewSessionError,
+            error_code="REVIEW_SESSION_INVALID",
+        )
+        if "verdict" in document and not isinstance(document["verdict"], str):
+            raise ReviewSessionError("REVIEW_VERDICT_INVALID")
+        for int_field in ("switches", "max_switches"):
+            if int_field in document and (
+                type(document[int_field]) is not int or document[int_field] < 0
+            ):
+                raise ReviewSessionError("REVIEW_BUDGET_INVALID")
+        for list_field in ("required_paths", "reviewed_paths", "historical_obligations", "increment"):
+            if list_field in document and (
+                not isinstance(document[list_field], list)
+                or any(not isinstance(entry, str) for entry in document[list_field])
+            ):
+                raise ReviewSessionError("REVIEW_SESSION_INVALID")
+        try:
+            result = conclude_document(document)
+        except (KeyError, TypeError, ValueError) as exc:
+            if isinstance(exc, ReviewSessionError):
+                raise
+            raise ReviewSessionError("REVIEW_SESSION_INVALID") from exc
+    except ReviewSessionError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
@@ -1062,25 +1117,78 @@ def _review_batches(path: Path) -> int:
         rerun,
     )
 
+    def _str_tuple(container: dict, key: str) -> tuple[str, ...]:
+        value = container.get(key, [])
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            raise BatchPlanError("VERIFICATION_BATCH_INVALID")
+        return tuple(value)
+
     try:
-        document = json.loads(path.read_text())
-        batches = tuple(
-            Batch(item["id"], item["selector"], item["report"], tuple(item["tests"]),
-                  frozenset(item.get("resources", ())))
-            for item in document["batches"]
+        document = _read_cli_json_object(
+            path,
+            error_cls=BatchPlanError,
+            error_code="VERIFICATION_BATCH_INVALID",
         )
-        planned = plan_batches(batches, historical_obligations=tuple(document.get("historical_obligations", ())))
+        raw_batches = document.get("batches")
+        if not isinstance(raw_batches, list):
+            raise BatchPlanError("VERIFICATION_BATCH_INVALID")
+        batches_list = []
+        for item in raw_batches:
+            if not isinstance(item, dict) or any(
+                key not in item or not isinstance(item[key], str)
+                for key in ("id", "selector", "report")
+            ):
+                raise BatchPlanError("VERIFICATION_BATCH_INVALID")
+            tests = item.get("tests")
+            resources = item.get("resources", [])
+            if (
+                not isinstance(tests, list)
+                or any(not isinstance(entry, str) for entry in tests)
+                or not isinstance(resources, list)
+                or any(not isinstance(entry, str) for entry in resources)
+            ):
+                raise BatchPlanError("VERIFICATION_BATCH_INVALID")
+            batches_list.append(
+                Batch(
+                    item["id"],
+                    item["selector"],
+                    item["report"],
+                    tuple(tests),
+                    frozenset(resources),
+                )
+            )
+        owners = document.get("owners", {})
+        receipts = document.get("receipts", {})
+        if (
+            not isinstance(owners, dict)
+            or any(
+                not isinstance(k, str)
+                or not isinstance(v, list)
+                or any(not isinstance(p, str) for p in v)
+                for k, v in owners.items()
+            )
+            or not isinstance(receipts, dict)
+            or any(not isinstance(k, str) or not isinstance(v, dict) for k, v in receipts.items())
+        ):
+            raise BatchPlanError("VERIFICATION_BATCH_INVALID")
+        planned = plan_batches(
+            tuple(batches_list),
+            historical_obligations=_str_tuple(document, "historical_obligations"),
+        )
         selected = rerun(
-            planned, failed=tuple(document.get("failed", ())), changed=tuple(document.get("changed", ())),
-            owners=document.get("owners", {}), receipts=document.get("receipts", {}),
+            planned,
+            failed=_str_tuple(document, "failed"),
+            changed=_str_tuple(document, "changed"),
+            owners=owners,
+            receipts=receipts,
         )
         body = {
             "required_tests": list(planned.required_tests),
             "serial_groups": [list(group) for group in planned.serial_groups],
             "rerun": list(selected),
-            **progress(planned, passed_batches=tuple(document.get("passed", ()))),
+            **progress(planned, passed_batches=_str_tuple(document, "passed")),
         }
-    except (OSError, json.JSONDecodeError, KeyError, TypeError, BatchPlanError) as exc:
+    except BatchPlanError as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(json.dumps(body, sort_keys=True))

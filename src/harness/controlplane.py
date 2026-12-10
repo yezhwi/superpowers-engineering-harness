@@ -1951,7 +1951,7 @@ def cmd_evidence_attach(evidence_type, command, scope, result_file):
         print("EVIDENCE_ATTACH_INCOMPLETE", file=sys.stderr)
         return 2
     try:
-        record = json.loads(result_file.read_text())
+        record = json.loads(result_file.read_text(encoding="utf-8"))
         required = {
             "command",
             "exit_code",
@@ -2106,8 +2106,8 @@ def cmd_architecture_benchmark_compare(
 def cmd_benchmark_alignment(records: Path) -> int:
     """Report alignment metrics from explicitly supplied persisted records only."""
     try:
-        document = yaml.safe_load(records.read_text())
-    except (OSError, yaml.YAMLError) as exc:
+        document = yaml.safe_load(records.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
         print(f"BENCHMARK_ALIGNMENT_INVALID: {exc}", file=sys.stderr)
         return 2
     if not isinstance(document, dict):
@@ -2139,13 +2139,16 @@ def cmd_benchmark_compare(fixtures: Path, baseline: Path, adaptive: Path) -> int
         import yaml
 
         fixture_rows = [
-            yaml.safe_load(path.read_text()) for path in sorted(fixtures.glob("*.yaml"))
+            yaml.safe_load(path.read_text(encoding="utf-8"))
+            for path in sorted(fixtures.glob("*.yaml"))
         ]
         report["acceptance"] = benchmark.evaluate_acceptance(report, fixture_rows)
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    (harness_dir / "benchmark-report.json").write_text(json.dumps(report, indent=2))
+    (harness_dir / "benchmark-report.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
     experiment = report.get("experiment") or {}
     print(f"overall: {report['overall']}")
     print(f"experiment: {experiment.get('status', 'INCONCLUSIVE')}")
@@ -2160,7 +2163,9 @@ def cmd_benchmark_run(fixtures: Path) -> int:
     except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    (harness_dir / "benchmark-report.json").write_text(json.dumps(report, indent=2))
+    (harness_dir / "benchmark-report.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
     print("BENCHMARK_REPORT_WRITTEN")
     return 0
 
@@ -2264,7 +2269,7 @@ def cmd_telemetry_report(source_file: Path) -> int:
     import yaml
 
     try:
-        report = yaml.safe_load(source_file.read_text())
+        report = yaml.safe_load(source_file.read_text(encoding="utf-8"))
         telemetry.report_usage(Path(".harness"), report)
     except telemetry.TelemetryError as exc:
         print(str(exc), file=sys.stderr)
@@ -2282,7 +2287,7 @@ def cmd_telemetry_show() -> int:
     if not path.is_file():
         print("TELEMETRY_MISSING", file=sys.stderr)
         return 1
-    print(path.read_text(), end="")
+    print(path.read_text(encoding="utf-8"), end="")
     return 0
 
 
@@ -2304,7 +2309,7 @@ def cmd_gate_preflight() -> int:
     ready = status == "PASS" and assessment.release_readiness["status"] == "READY"
     print("READY: yes" if ready else "READY: no")
     commands = (
-        yaml.safe_load((Path(".harness") / "gate.yaml").read_text())
+        yaml.safe_load((Path(".harness") / "gate.yaml").read_text(encoding="utf-8"))
         .get("gate", {})
         .get("verification_commands", {})
     )
@@ -2650,9 +2655,9 @@ def cmd_finding_transition(
         try:
             content = (source_access.read_regular_snapshot_beneath(
                 candidate, Path('.harness'), max_bytes=4 * 1024 * 1024).content
-                if batch else candidate.read_text())
+                if batch else candidate.read_text(encoding="utf-8"))
             document = yaml.safe_load(content)
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeError, yaml.YAMLError):
             print("FINDING_STATE_INVALID", file=sys.stderr)
             return 2
         if not isinstance(document, dict):
@@ -2703,7 +2708,7 @@ def cmd_finding_transition(
         if not reference:
             raise ValueError("missing --evidence")
         evidence_file = evidence_path(Path(".harness"), reference)
-        record = json.loads(evidence_file.read_text())
+        record = json.loads(evidence_file.read_text(encoding="utf-8"))
         try:
             evidence_validator.validate_evidence(
                 record,
@@ -2740,12 +2745,14 @@ def cmd_finding_transition(
             if not evidence:
                 raise ValueError("missing --evidence")
             evidence_file = evidence_path(Path(".harness"), evidence)
-            record = json.loads(evidence_file.read_text())
+            record = json.loads(evidence_file.read_text(encoding="utf-8"))
             head = quality_gate.git_head()
             current_workspace = collect_evidence.workspace_fingerprint()
             impact_path = Path(".harness/impact.yaml")
             impact = (
-                yaml.safe_load(impact_path.read_text()) if impact_path.exists() else {}
+                yaml.safe_load(impact_path.read_text(encoding="utf-8"))
+                if impact_path.exists()
+                else {}
             )
             if critical_related_approved:
                 if (
@@ -3162,7 +3169,7 @@ def _verify_record(kind: str, rid: str, ref: str) -> int:
     harness_dir = Path(".harness")
     filename = "requirements.yaml" if kind == "requirement" else "invariants.yaml"
     path = harness_dir / filename
-    document = yaml.safe_load(path.read_text())
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
     key = "requirements" if kind == "requirement" else "invariants"
     record = next(
         (item for item in document.get(key, []) if item.get("id") == rid), None
@@ -3172,7 +3179,7 @@ def _verify_record(kind: str, rid: str, ref: str) -> int:
         return 1
     try:
         evidence_file = evidence_path(harness_dir, ref)
-        evidence = json.loads(evidence_file.read_text())
+        evidence = json.loads(evidence_file.read_text(encoding="utf-8"))
         evidence_validator.validate_evidence(
             evidence,
             current_head=quality_gate.git_head(),
@@ -3363,7 +3370,9 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
             "previous_state": old.get("state"),
             "replacement_task_id": task_id,
         }
-        (archive / "recovery.yaml").write_text(yaml.safe_dump(audit, sort_keys=False))
+        (archive / "recovery.yaml").write_text(
+            yaml.safe_dump(audit, sort_keys=False), encoding="utf-8"
+        )
         for name in (
             "current-task.yaml",
             "requirements.yaml",

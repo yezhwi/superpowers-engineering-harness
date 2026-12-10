@@ -131,7 +131,7 @@ def _path(harness_dir: Path, decision_id: str) -> Path:
 def _write(path: Path, record: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(yaml.safe_dump(record, sort_keys=False))
+    temporary.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
     temporary.replace(path)
 
 

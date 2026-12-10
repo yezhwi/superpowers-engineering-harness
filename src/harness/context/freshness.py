@@ -88,7 +88,7 @@ def _declared_paths(harness_dir: Path) -> set[str]:
         path = harness_dir / name
         if not path.exists():
             continue
-        document = yaml.safe_load(path.read_text())
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
             continue  # canonical loader reports the schema error
         containers = []
@@ -121,7 +121,7 @@ def _declared_paths(harness_dir: Path) -> set[str]:
         path = harness_dir / name
         if not path.exists():
             continue
-        document = yaml.safe_load(path.read_text())
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
         records = document.get(key, []) if isinstance(document, dict) else []
         if not isinstance(records, list):
             continue
@@ -140,7 +140,7 @@ def _declared_paths(harness_dir: Path) -> set[str]:
     findings = harness_dir / "findings"
     if findings.is_dir():
         for path in sorted(findings.glob("*.yaml")):
-            record = yaml.safe_load(path.read_text())
+            record = yaml.safe_load(path.read_text(encoding="utf-8"))
             if not isinstance(record, dict):
                 continue
             for section, key in (("regression_test", "path"), ("location", "file")):
@@ -158,7 +158,7 @@ def _current_task_decision_scope_paths(harness_dir: Path) -> set[str]:
     task_path = harness_dir / "current-task.yaml"
     if not task_path.exists():
         return set()
-    document = yaml.safe_load(task_path.read_text())
+    document = yaml.safe_load(task_path.read_text(encoding="utf-8"))
     task_id = (document or {}).get("task", {}).get("id") if isinstance(document, dict) else None
     if not task_id:
         return set()

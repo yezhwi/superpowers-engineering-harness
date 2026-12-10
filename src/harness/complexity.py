@@ -170,6 +170,9 @@ def write_minimal_decision(harness_dir: Path, document: dict) -> Path:
         path = harness_dir / "evidence" / "minimal-implementation.yaml"
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".yaml.tmp")
-        temporary.write_text(yaml.safe_dump(document, sort_keys=False, allow_unicode=True))
+        temporary.write_text(
+            yaml.safe_dump(document, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
         temporary.replace(path)
         return path
