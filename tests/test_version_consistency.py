@@ -577,3 +577,228 @@ def test_all_encapsulated_module_monkeypatch_aliases_intercept_migrated_callers(
     )
     assert experiments.validate_relative_path("a/b") == Path("a/b")
     assert calls == ["locked", "pending", "unsupported", "resources", "relative:a/b"]
+
+
+def test_quality_gate_and_cli_modular_complexity_and_monkeypatch_seams():
+    import ast
+
+    from harness import cli, quality_gate
+    from harness.context.dependency_closure import (
+        ADAPTERS,
+        ALLOWED,
+        assert_trusted_closure,
+    )
+    from harness.storage.migration import reader_identity
+
+    src_root = REPO / "src" / "harness"
+    assert (src_root / "cli_parser.py").is_file()
+    assert "cli_parser.py" in reader_identity()["modules"]
+    assert_trusted_closure(src_root)
+
+    def resolved_harness_submodules(
+        file_path: Path, *, source_override: str | None = None
+    ) -> set[str]:
+        source = (
+            file_path.read_text(encoding="utf-8")
+            if source_override is None
+            else source_override
+        )
+        tree = ast.parse(source, filename=str(file_path))
+        pkg_parts = [
+            "harness",
+            *file_path.relative_to(src_root).with_suffix("").parts[:-1],
+        ]
+        found: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "harness" or alias.name.startswith("harness."):
+                        found.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                target: str | None = None
+                if node.level:
+                    base = ".".join(pkg_parts[: len(pkg_parts) - (node.level - 1)])
+                    target = f"{base}.{node.module}" if node.module else base
+                elif node.module and (
+                    node.module == "harness" or node.module.startswith("harness.")
+                ):
+                    target = node.module
+                if target is not None:
+                    found.add(target)
+                    for alias in node.names:
+                        if alias.name != "*":
+                            found.add(f"{target}.{alias.name}")
+        return found
+
+    assert {"harness.cli", "harness.cli_parser"} <= resolved_harness_submodules(
+        src_root / "quality_gate.py",
+        source_override="from . import cli\nfrom harness import cli_parser\n",
+    )
+    for mod_name in sorted(ALLOWED - set(ADAPTERS)):
+        mod_file = src_root / (mod_name.replace(".", "/") + ".py")
+        if mod_file.is_file():
+            assert not (
+                {"harness.cli", "harness.cli_parser"}
+                & resolved_harness_submodules(mod_file)
+            ), f"{mod_name} must not import CLI modules"
+
+    def c901_cc(target_node: ast.AST) -> int:
+        score = 1
+
+        def visit_children(parent: ast.AST, *, is_root_class: bool = False) -> None:
+            nonlocal score
+            for child in ast.iter_child_nodes(parent):
+                if is_root_class and isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ):
+                    continue
+                if isinstance(
+                    child,
+                    (
+                        ast.If,
+                        ast.For,
+                        ast.AsyncFor,
+                        ast.While,
+                        ast.ExceptHandler,
+                        ast.IfExp,
+                    ),
+                ):
+                    score += 1
+                elif isinstance(child, (ast.With, ast.AsyncWith)):
+                    score += len(child.items)
+                elif isinstance(child, ast.BoolOp):
+                    score += len(child.values) - 1
+                elif isinstance(child, ast.comprehension):
+                    score += 1 + len(child.ifs)
+                elif isinstance(child, ast.Match):
+                    score += len(child.cases)
+                visit_children(child, is_root_class=False)
+
+        visit_children(target_node, is_root_class=isinstance(target_node, ast.ClassDef))
+        return score
+
+    def collect_scope_ccs(
+        file_path: Path, *, source_override: str | None = None
+    ) -> dict[str, int]:
+        source = (
+            file_path.read_text(encoding="utf-8")
+            if source_override is None
+            else source_override
+        )
+        tree = ast.parse(source, filename=str(file_path))
+        scores: dict[str, int] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                key = f"{node.name}@{node.lineno}"
+                scores[key] = c901_cc(node)
+        return scores
+
+    # Synthetic guard: nested closures and inline class bodies count toward enclosing CC
+    nested_sample = (
+        "def outer(x):\n"
+        "    def inner(y):\n"
+        "        if y and y > 1:\n"
+        "            return 1\n"
+        "        return 0\n"
+        "    class Local:\n"
+        "        if x:\n"
+        "            val = 1\n"
+        "    return inner(x)\n"
+    )
+    sample_ccs = collect_scope_ccs(
+        src_root / "quality_gate.py", source_override=nested_sample
+    )
+    assert sample_ccs["outer@1"] == 4
+    assert sample_ccs["Local@6"] == 2
+
+    gate_ccs = collect_scope_ccs(src_root / "quality_gate.py")
+    eval_ccs = [cc for name, cc in gate_ccs.items() if name.startswith("_evaluate_gate@")]
+    assert eval_ccs and max(eval_ccs) <= 12, f"_evaluate_gate CC too high: {eval_ccs}"
+    over_gate = {k: v for k, v in gate_ccs.items() if v > 32}
+    assert over_gate == {}, f"quality_gate.py scopes exceed CC 32: {over_gate}"
+
+    cli_ccs = collect_scope_ccs(src_root / "cli.py")
+    main_ccs = [cc for name, cc in cli_ccs.items() if name.startswith("_main@")]
+    assert main_ccs and max(main_ccs) <= 15, f"cli._main CC too high: {main_ccs}"
+    over_cli = {k: v for k, v in cli_ccs.items() if v > 25}
+    assert over_cli == {}, f"cli.py scopes exceed CC 25: {over_cli}"
+
+    parser_ccs = collect_scope_ccs(src_root / "cli_parser.py")
+    over_parser = {k: v for k, v in parser_ccs.items() if v > 25}
+    assert over_parser == {}, f"cli_parser.py scopes exceed CC 25: {over_parser}"
+
+    for attr in (
+        "_evaluate_gate",
+        "_append_live_alignment_drift",
+        "_load_yaml",
+        "assess_gate",
+        "run_fast_gate",
+        "git_head",
+        "load_plan_artifacts",
+        "snapshot",
+        "validate_evidence",
+    ):
+        assert hasattr(quality_gate, attr), f"missing quality_gate.{attr}"
+    for attr in (
+        "main",
+        "_main",
+        "find_git_root",
+        "_HarnessArgumentParser",
+        "_PruneArgumentParser",
+        "_VALID_EVIDENCE_TYPES",
+        "_REPORTED_TRIGGERS",
+    ):
+        assert hasattr(cli, attr), f"missing cli.{attr}"
+
+
+def test_cli_module_monkeypatch_seams_intercept_parser_and_choices(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from harness import cli
+
+    parser_inits: list[str] = []
+
+    class PatchedParser(cli._HarnessArgumentParser):
+        def __init__(self, *args, **kwargs):
+            parser_inits.append(kwargs.get("prog", ""))
+            super().__init__(*args, **kwargs)
+
+    captured_calls: list[tuple] = []
+    fake_cp = SimpleNamespace(
+        cmd_evidence=lambda *args: (captured_calls.append(("evidence", args[0])) or 0),
+        cmd_context=lambda *args, **kwargs: (
+            captured_calls.append(("context", kwargs.get("trigger"))) or 0
+        ),
+        cmd_evidence_plan=lambda *args, **kwargs: (
+            captured_calls.append(("plan", args[0])) or 0
+        ),
+    )
+
+    monkeypatch.setattr(cli, "_HarnessArgumentParser", PatchedParser)
+    monkeypatch.setattr(
+        cli, "_VALID_EVIDENCE_TYPES", (*cli._VALID_EVIDENCE_TYPES, "custom_probe")
+    )
+    monkeypatch.setattr(
+        cli, "_REPORTED_TRIGGERS", (*cli._REPORTED_TRIGGERS, "CUSTOM_TRIGGER")
+    )
+    monkeypatch.setattr(cli, "find_git_root", lambda _start: tmp_path)
+    monkeypatch.setattr(cli, "_controlplane", lambda: fake_cp)
+
+    assert cli.main(["evidence", "plan", "--json"]) == 0
+    assert (
+        cli.main(["evidence", "run", "--type", "custom_probe", "--command", "true"])
+        == 0
+    )
+    assert (
+        cli.main(["context", "expand", "--trigger", "CUSTOM_TRIGGER", "--reason", "r"])
+        == 0
+    )
+    assert "harness evidence plan" in parser_inits
+    assert "harness" in parser_inits
+    assert captured_calls == [
+        ("plan", True),
+        ("evidence", "custom_probe"),
+        ("context", "CUSTOM_TRIGGER"),
+    ]

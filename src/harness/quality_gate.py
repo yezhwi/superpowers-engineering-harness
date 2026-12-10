@@ -117,18 +117,16 @@ class AlignmentRepairRequired(Exception):
     """Repairable alignment state. Exit 1, no Gate write and no halt."""
 
 
-def _append_live_alignment_drift(harness_dir: Path, task: dict, findings: list, block) -> None:
-    """Escalate only drift computed from this assessment."""
+def _load_frozen_alignment_for_drift(
+    harness_dir: Path, profile: str | None
+) -> tuple[dict, str] | None:
     from harness import alignment, source_access
-    from harness.decision import DecisionError, load_decisions
-    from harness.impact import ImpactContractError, current_boundary_refs
 
     path = harness_dir / "alignment.yaml"
-    profile = (task.get("risk") or {}).get("profile")
     if not source_access.exists(path):
         if profile in {"STANDARD", "STRICT"}:
             raise InvalidHarnessState("ALIGNMENT_MISSING")
-        return
+        return None
     if profile == "FAST":
         try:
             draft = yaml.safe_load(source_access.read_text(path))
@@ -139,7 +137,7 @@ def _append_live_alignment_drift(harness_dir: Path, task: dict, findings: list, 
             and isinstance(draft.get("freeze"), dict)
             and draft["freeze"].get("frozen") is False
         ):
-            return
+            return None
     try:
         document = alignment.load_alignment(harness_dir)
     except alignment.AlignmentError as exc:
@@ -149,28 +147,34 @@ def _append_live_alignment_drift(harness_dir: Path, task: dict, findings: list, 
     if not (freeze.get("frozen") and freeze.get("frozen_at") and stored):
         if profile in {"STANDARD", "STRICT"}:
             raise AlignmentRepairRequired("ALIGNMENT_FREEZE_INVALID")
-        return
-    if stored != alignment.contract_hash(document):
-        _block_live_drift(
-            findings, task["task"]["id"], block, "CONTRACT_CHANGED", "alignment.yaml",
-            stored, alignment.contract_hash(document),
-        )
-        return
+        return None
+    return document, stored
+
+
+def _load_impact_section_for_drift(harness_dir: Path) -> dict:
+    from harness import source_access
+
+    impact_path = harness_dir / "impact.yaml"
+    if not source_access.exists(impact_path):
+        return {}
     try:
-        alignment.validate_freeze(document)
-    except alignment.AlignmentError as exc:
-        raise InvalidHarnessState(f"ALIGNMENT_FREEZE_INVALID: {exc}") from exc
+        loaded = yaml.safe_load(source_access.read_text(impact_path)) or {}
+    except yaml.YAMLError as exc:
+        raise InvalidHarnessState("IMPACT_CONTRACT_INVALID") from exc
+    if not isinstance(loaded, dict):
+        raise InvalidHarnessState("IMPACT_CONTRACT_INVALID")
+    return loaded.get("impact") or {}
+
+
+def _collect_sealed_alignment_drift(
+    harness_dir: Path, document: dict
+) -> tuple[list, dict]:
+    from harness import alignment, source_access
+    from harness.decision import DecisionError, load_decisions
+    from harness.impact import ImpactContractError, current_boundary_refs
+
     try:
-        impact_document = {}
-        impact_path = harness_dir / "impact.yaml"
-        if source_access.exists(impact_path):
-            try:
-                loaded = yaml.safe_load(source_access.read_text(impact_path)) or {}
-            except yaml.YAMLError as exc:
-                raise InvalidHarnessState("IMPACT_CONTRACT_INVALID") from exc
-            if not isinstance(loaded, dict):
-                raise InvalidHarnessState("IMPACT_CONTRACT_INVALID")
-            impact_document = loaded.get("impact") or {}
+        impact_document = _load_impact_section_for_drift(harness_dir)
         try:
             decisions = load_decisions(harness_dir)
         except DecisionError as exc:
@@ -205,11 +209,50 @@ def _append_live_alignment_drift(harness_dir: Path, task: dict, findings: list, 
         raise InvalidHarnessState(f"ALIGNMENT_FREEZE_INVALID: {exc}") from exc
     except (ImpactContractError, AttributeError, TypeError) as exc:
         raise InvalidHarnessState(f"IMPACT_CONTRACT_INVALID: {exc}") from exc
-    kinds = {"SCOPE_DRIFT_API": "interface", "SCOPE_DRIFT_PERMISSION": "permission", "SCOPE_DRIFT_PERSISTENCE": "persistence"}
+    return issues, impact_document
+
+
+def _append_live_alignment_drift(
+    harness_dir: Path, task: dict, findings: list, block
+) -> None:
+    """Escalate only drift computed from this assessment."""
+    from harness import alignment, source_access
+    from harness.impact import ImpactContractError, current_boundary_refs
+
+    profile = (task.get("risk") or {}).get("profile")
+    loaded = _load_frozen_alignment_for_drift(harness_dir, profile)
+    if loaded is None:
+        return
+    document, stored = loaded
+    current_hash = alignment.contract_hash(document)
+    if stored != current_hash:
+        _block_live_drift(
+            findings,
+            task["task"]["id"],
+            block,
+            "CONTRACT_CHANGED",
+            "alignment.yaml",
+            stored,
+            current_hash,
+        )
+        return
+    try:
+        alignment.validate_freeze(document)
+    except alignment.AlignmentError as exc:
+        raise InvalidHarnessState(f"ALIGNMENT_FREEZE_INVALID: {exc}") from exc
+    issues, impact_document = _collect_sealed_alignment_drift(harness_dir, document)
+    kinds = {
+        "SCOPE_DRIFT_API": "interface",
+        "SCOPE_DRIFT_PERMISSION": "permission",
+        "SCOPE_DRIFT_PERSISTENCE": "persistence",
+    }
     try:
         sealed_refs = (
-            yaml.safe_load(source_access.read_text(harness_dir / "alignment-freeze.yaml"))["boundary_refs"]
-            if any(issue.code in kinds for issue in issues) else {}
+            yaml.safe_load(
+                source_access.read_text(harness_dir / "alignment-freeze.yaml")
+            )["boundary_refs"]
+            if any(issue.code in kinds for issue in issues)
+            else {}
         )
         current_refs = current_boundary_refs(document, impact_document)
     except (OSError, yaml.YAMLError, KeyError, TypeError, ImpactContractError) as exc:
@@ -218,12 +261,18 @@ def _append_live_alignment_drift(harness_dir: Path, task: dict, findings: list, 
         kind = kinds.get(issue.code)
         direction = (
             (issue.subject_id in sealed_refs[kind], issue.subject_id in current_refs[kind])
-            if kind else None
+            if kind
+            else None
         )
         _block_live_drift(
-            findings, task["task"]["id"], block, issue.code,
+            findings,
+            task["task"]["id"],
+            block,
+            issue.code,
             _boundary_for_drift(issue.subject_id),
-            stored, alignment.contract_hash(document), direction,
+            stored,
+            current_hash,
+            direction,
         )
 
 
@@ -719,25 +768,51 @@ def _append_fast_authority(task: dict, harness_dir: Path, blockers: list[GateBlo
     )
 
 
-def _evaluate_gate(
-    harness_dir: Path,
-    head: str | None = None,
-    allow_converged: bool = False,
-    allow_preflight: bool = False,
-    architecture_assessment=None,
-    workspace=None,
-) -> tuple[str, list, PlanAssessment | None, object | None]:
-    """Return status, blockers, optional Plan and Architecture assessments."""
-    from harness import source_access
+@dataclass
+class _StandardGateContext:
+    harness_dir: Path
+    task: dict
+    gate_cfg: dict
+    head: str
+    current_workspace: str
+    requirements_doc: dict
+    invariants_doc: dict
+    evidence: list[dict]
+    findings: list[dict]
+    impact: dict
+    blockers: list[GateBlocker]
 
-    task = _load_yaml(harness_dir / "current-task.yaml")
-    validate_schema(task, "task.schema.json", harness_dir / "current-task.yaml")
+    def block(self, code: str, category: str, message: str, **identity) -> None:
+        self.blockers.append(
+            GateBlocker(
+                code,
+                category,
+                message,
+                recover_to=RECOVERY_POLICY.get(code),
+                **identity,
+            )
+        )
 
+    def evidence_is_fresh(self, record: dict) -> bool:
+        try:
+            validate_evidence(
+                record,
+                current_head=self.head,
+                current_workspace=self.current_workspace,
+                expected_success=True,
+            )
+            return True
+        except EvidenceValidationError:
+            return False
+
+
+def _validate_gate_task_and_risk(
+    task: dict, *, allow_converged: bool, allow_preflight: bool
+) -> None:
     state = task.get("state")
     if state not in STATES:
         raise InvalidHarnessState(f"unknown task state {state!r}")
 
-    # Single legal path: REVIEWING -> GATING -> quality gate.
     if (
         state != "GATING"
         and not (allow_converged and state == "CONVERGED")
@@ -755,25 +830,624 @@ def _evaluate_gate(
         if expected_profile is None or risk.get("profile") != expected_profile:
             raise InvalidHarnessState("RISK_PROFILE_INVALID")
 
-    if workspace is None:
-        head = head if head is not None else git_head()
+
+def _resolve_gate_workspace(
+    head: str | None, workspace
+) -> tuple[str, str, object]:
+    if workspace is not None:
+        return workspace.head, workspace.fingerprint, workspace.changed_paths
+    resolved_head = head if head is not None else git_head()
+    try:
+        current_snapshot = snapshot()
+    except WorkspaceError as exc:
+        raise InvalidHarnessState(f"cannot fingerprint workspace: {exc}") from exc
+    return (
+        resolved_head,
+        current_snapshot.fingerprint,
+        getattr(current_snapshot, "changed_paths", None),
+    )
+
+
+def _check_gate_decisions(ctx: _StandardGateContext) -> None:
+    from .decision import DecisionError, load_decisions
+
+    try:
+        decisions = load_decisions(ctx.harness_dir)
+    except DecisionError:
+        ctx.block("DECISION_REFERENCE_INVALID", "harness", "decision record is invalid")
+        decisions = []
+    decisions = [
+        record for record in decisions if record["task_id"] == ctx.task["task"]["id"]
+    ]
+    by_id = {record["id"]: record for record in decisions}
+    active_topics: set[str] = set()
+    for decision in decisions:
+        if decision["status"] == "PROPOSED":
+            ctx.block(
+                "DECISION_UNRESOLVED", "harness", f"{decision['id']} is still PROPOSED"
+            )
+        supersedes = decision["supersedes"]
+        superseded_by = decision["superseded_by"]
+        if (
+            supersedes
+            and by_id.get(supersedes, {}).get("superseded_by") != decision["id"]
+        ):
+            ctx.block(
+                "DECISION_SUPERSEDE_INVALID",
+                "harness",
+                f"{decision['id']} has invalid supersedes link",
+            )
+        if (
+            superseded_by
+            and by_id.get(superseded_by, {}).get("supersedes") != decision["id"]
+        ):
+            ctx.block(
+                "DECISION_SUPERSEDE_INVALID",
+                "harness",
+                f"{decision['id']} has invalid superseded_by link",
+            )
+        if decision["status"] == "ACCEPTED" and not superseded_by:
+            if decision["topic"] in active_topics:
+                ctx.block(
+                    "DECISION_CONFLICT",
+                    "harness",
+                    f"multiple active decisions for {decision['topic']}",
+                )
+            active_topics.add(decision["topic"])
+
+
+def _verify_interface_decision_refs(
+    ctx: _StandardGateContext, contract: dict
+) -> bool:
+    from .decision import DecisionError, load_decision
+
+    has_accepted_decision_ref = False
+    for decision_ref in contract.get("decision_refs") or []:
         try:
-            current_snapshot = snapshot()
-        except WorkspaceError as exc:
-            raise InvalidHarnessState(f"cannot fingerprint workspace: {exc}") from exc
-        current_workspace = current_snapshot.fingerprint
-        working_paths = getattr(current_snapshot, "changed_paths", None)
-    else:
-        head = workspace.head
-        current_workspace = workspace.fingerprint
-        working_paths = workspace.changed_paths
+            referenced_decision = load_decision(ctx.harness_dir, decision_ref)
+        except DecisionError as exc:
+            code = (
+                "DECISION_REFERENCE_NOT_FOUND"
+                if str(exc) == "DECISION_NOT_FOUND"
+                else "DECISION_REFERENCE_INVALID"
+            )
+            ctx.block(code, "harness", f"{contract['id']} decision reference invalid")
+            continue
+        if referenced_decision["status"] != "ACCEPTED" or referenced_decision.get(
+            "superseded_by"
+        ):
+            ctx.block(
+                "DECISION_REFERENCE_STATUS_INVALID",
+                "harness",
+                f"{contract['id']} decision reference is not active",
+            )
+        else:
+            has_accepted_decision_ref = True
+    return has_accepted_decision_ref
+
+
+def _verify_single_external_interface(
+    ctx: _StandardGateContext, declared: dict, interface_contracts: dict[str, dict]
+) -> None:
+    from harness import source_access
+
+    contract = interface_contracts.get(declared.get("contract_id"))
+    if contract is None:
+        ctx.block(
+            "INTERFACE_CONTRACT_MISSING",
+            "harness",
+            f"{declared.get('id')} has no interface contract",
+        )
+        return
+    if contract["task_id"] != ctx.task["task"]["id"]:
+        reused_refs = declared.get("reused_contract_refs") or []
+        if contract["id"] not in reused_refs:
+            ctx.block(
+                "INTERFACE_CONTRACT_TASK_MISMATCH",
+                "harness",
+                f"{contract['id']} belongs to another task",
+            )
+            return
+    has_accepted_decision_ref = _verify_interface_decision_refs(ctx, contract)
+    compatibility = contract.get("compatibility", {}).get("classification")
+    if compatibility not in {"compatible", "breaking"}:
+        ctx.block(
+            "INTERFACE_COMPATIBILITY_UNDECLARED",
+            "harness",
+            f"{contract['id']} lacks compatibility classification",
+        )
+    elif compatibility == "breaking" and not has_accepted_decision_ref:
+        ctx.block(
+            "INTERFACE_BREAKING_CHANGE_UNAPPROVED",
+            "harness",
+            f"{contract['id']} is unapproved breaking change",
+        )
+    verification_refs = contract.get("verification") or []
+    if not verification_refs:
+        ctx.block(
+            "INTERFACE_VERIFICATION_MISSING",
+            "verification",
+            f"{contract['id']} has no interface verification",
+        )
+        return
+    for reference in verification_refs:
+        try:
+            evidence_record = json.loads(
+                source_access.read_text(evidence_path(ctx.harness_dir, reference))
+            )
+            validate_evidence(
+                evidence_record,
+                current_head=ctx.head,
+                current_workspace=ctx.current_workspace,
+                expected_success=True,
+            )
+        except (
+            OSError,
+            json.JSONDecodeError,
+            EvidenceReferenceError,
+            EvidenceValidationError,
+        ):
+            ctx.block(
+                "INTERFACE_VERIFICATION_MISSING",
+                "verification",
+                f"{contract['id']} interface verification is missing or stale",
+            )
+            break
+
+
+def _verify_external_interface_review(
+    ctx: _StandardGateContext, external_interfaces: list[dict]
+) -> None:
+    from harness import source_access
+
+    review_path = ctx.harness_dir / "evidence" / "interface-review.json"
+    try:
+        review_record = json.loads(source_access.read_text(review_path))
+        validate_evidence(
+            review_record,
+            current_head=ctx.head,
+            current_workspace=ctx.current_workspace,
+            expected_success=True,
+        )
+        if review_record.get("type") != "review" or any(
+            value == "fail" for value in review_record.get("checks", {}).values()
+        ):
+            raise ValueError("invalid interface review")
+        expected_files, expected_refs = project_typed_scope(
+            ctx.task,
+            ctx.impact.get("impact") or {},
+            inspected_paths=observability_inspected_paths(ctx.harness_dir),
+        )
+        recorded_files, recorded_refs = claimed_scope_sets(
+            review_record.get("review_scope") or {}
+        )
+        if set(recorded_files) != set(expected_files) or set(recorded_refs) != set(
+            expected_refs
+        ):
+            raise ValueError("interface review scope is stale")
+        expected_contracts = {
+            item.get("contract_id") or item.get("id") for item in external_interfaces
+        }
+        if expected_contracts - set(review_record.get("contracts") or []):
+            raise ValueError("interface review contracts are incomplete")
+    except (OSError, json.JSONDecodeError, EvidenceValidationError, ValueError):
+        ctx.block(
+            "INTERFACE_VERIFICATION_MISSING",
+            "verification",
+            "missing or stale interface review",
+        )
+
+
+def _check_gate_external_interfaces(ctx: _StandardGateContext) -> None:
+    from .interface_contract import InterfaceContractError, load_interface_contracts
+
+    try:
+        interface_contracts = {
+            record["id"]: record
+            for record in load_interface_contracts(ctx.harness_dir)
+        }
+    except InterfaceContractError:
+        interface_contracts = {}
+        ctx.block(
+            "INTERFACE_CONTRACT_MISSING",
+            "harness",
+            "interface contract record is invalid",
+        )
+    external_interfaces = [
+        item
+        for item in ctx.impact.get("impact", {}).get("interfaces", [])
+        if item.get("visibility") == "external"
+    ]
+    for declared in external_interfaces:
+        _verify_single_external_interface(ctx, declared, interface_contracts)
+    if external_interfaces:
+        _verify_external_interface_review(ctx, external_interfaces)
+
+
+def _verify_requirement_evidence_ref(
+    ctx: _StandardGateContext, req_id: str | None, ref: object
+) -> None:
+    from harness import source_access
+
+    name = ref if isinstance(ref, str) else (ref or {}).get("ref", "")
+    if not name:
+        ctx.block(
+            "EVIDENCE_MISSING",
+            "verification",
+            f"{req_id} has an empty evidence ref",
+            requirement_id=req_id,
+        )
+        return
+    try:
+        path = evidence_path(ctx.harness_dir, name)
+    except EvidenceReferenceError:
+        ctx.block(
+            "EVIDENCE_MISSING",
+            "verification",
+            f"{req_id} evidence reference invalid",
+            requirement_id=req_id,
+        )
+        return
+    if not source_access.is_file(path):
+        ctx.block(
+            "EVIDENCE_MISSING",
+            "verification",
+            f"{req_id} evidence missing: {path.name}",
+            source=path.name,
+            requirement_id=req_id,
+        )
+        return
+    try:
+        ev = json.loads(source_access.read_text(path))
+    except json.JSONDecodeError as exc:
+        raise InvalidHarnessState(f"bad JSON in {path}: {exc}") from exc
+    try:
+        validate_evidence(
+            ev,
+            current_head=ctx.head,
+            current_workspace=ctx.current_workspace,
+            expected_success=True,
+        )
+    except EvidenceValidationError as exc:
+        ctx.block(
+            str(exc).split(":", 1)[0],
+            "verification",
+            f"{req_id} evidence {path.name} invalid: {exc}",
+            source=path.name,
+            requirement_id=req_id,
+        )
+
+
+def _check_gate_requirements(ctx: _StandardGateContext) -> None:
+    req_cfg = ctx.gate_cfg.get("requirements", {})
+    if not req_cfg.get("must_verified", True):
+        return
+    for req in ctx.requirements_doc.get("requirements", []):
+        if req.get("priority") != "must":
+            continue
+        req_id = req.get("id")
+        if req.get("status") != "verified":
+            ctx.block(
+                "REQUIREMENT_UNVERIFIED",
+                "verification",
+                f"{req_id} not verified",
+                requirement_id=req_id,
+            )
+            continue
+        refs = req.get("evidence") or []
+        if not refs:
+            ctx.block(
+                "EVIDENCE_MISSING",
+                "verification",
+                f"{req_id} verified without evidence",
+                requirement_id=req_id,
+            )
+            continue
+        for ref in refs:
+            _verify_requirement_evidence_ref(ctx, req_id, ref)
+
+
+def _verify_invariant_evidence_ref(
+    ctx: _StandardGateContext, iid: str | None, ref: object
+) -> None:
+    from harness import source_access
+
+    name = ref if isinstance(ref, str) else (ref or {}).get("ref", "")
+    try:
+        path = evidence_path(ctx.harness_dir, name)
+    except EvidenceReferenceError:
+        ctx.block(
+            "EVIDENCE_MISSING",
+            "verification",
+            f"{iid} verification evidence reference invalid",
+            invariant_id=iid,
+        )
+        return
+    try:
+        ev = json.loads(source_access.read_text(path))
+    except (OSError, json.JSONDecodeError):
+        ctx.block(
+            "EVIDENCE_MISSING",
+            "verification",
+            f"{iid} verification evidence missing: {name}",
+            source=name,
+            invariant_id=iid,
+        )
+        return
+    try:
+        validate_evidence(
+            ev,
+            current_head=ctx.head,
+            current_workspace=ctx.current_workspace,
+            expected_success=True,
+        )
+    except EvidenceValidationError as exc:
+        ctx.block(
+            str(exc).split(":", 1)[0],
+            "verification",
+            f"{iid} verification evidence {name} invalid: {exc}",
+            source=name,
+            invariant_id=iid,
+        )
+
+
+def _check_gate_invariants(ctx: _StandardGateContext) -> None:
+    inv_cfg = ctx.gate_cfg.get("invariants", {})
+    minor_verified = bool(inv_cfg.get("minor_verified", False))
+    for inv in ctx.invariants_doc.get("invariants", []):
+        status = inv.get("status")
+        severity = inv.get("severity")
+        iid = inv.get("id")
+        must_prove = severity in ("critical", "major") or (
+            severity == "minor" and minor_verified
+        )
+        if status == "violated":
+            ctx.block(
+                "INVARIANT_VIOLATED",
+                "implementation",
+                f"{iid} violated",
+                invariant_id=iid,
+            )
+        elif status != "verified":
+            if must_prove:
+                msg = (
+                    f"{iid} not verified (pending {severity} invariant is not proven)"
+                    if severity in ("critical", "major")
+                    else f"{iid} not verified"
+                )
+                ctx.block(
+                    "INVARIANT_UNVERIFIED",
+                    "verification",
+                    msg,
+                    invariant_id=iid,
+                )
+        elif must_prove:
+            refs = inv.get("verification") or []
+            if not refs:
+                ctx.block(
+                    "EVIDENCE_MISSING",
+                    "verification",
+                    f"{iid} verified without verification evidence",
+                    invariant_id=iid,
+                )
+            for ref in refs:
+                _verify_invariant_evidence_ref(ctx, iid, ref)
+
+
+def _check_gate_verification_and_test_plan(ctx: _StandardGateContext) -> None:
+    ver_cfg = ctx.gate_cfg.get("verification", {})
+    for vtype, policy in ver_cfg.items():
+        if policy != "required":
+            continue
+        matching = [record for record in ctx.evidence if record.get("type") == vtype]
+        label = vtype.replace("_", "-")
+        if not matching:
+            ctx.block(
+                "EVIDENCE_MISSING",
+                "verification",
+                f"missing {label} evidence",
+                source=vtype,
+            )
+            continue
+        last_error: EvidenceValidationError | None = None
+        for ev in matching:
+            try:
+                validate_evidence(
+                    ev,
+                    current_head=ctx.head,
+                    current_workspace=ctx.current_workspace,
+                    expected_success=True,
+                )
+                break
+            except EvidenceValidationError as exc:
+                last_error = exc
+        else:
+            assert last_error is not None
+            ctx.block(
+                str(last_error).split(":", 1)[0],
+                "verification",
+                f"{label} evidence invalid: {last_error}",
+                source=vtype,
+            )
+
+    for issue in validate_test_plan(
+        ctx.requirements_doc, ctx.invariants_doc, repo_root=ctx.harness_dir.parent
+    ):
+        ctx.block(
+            "TEST_PLAN_INCOMPLETE",
+            "implementation",
+            issue.message,
+            requirement_id=issue.requirement_id,
+            invariant_id=issue.invariant_id,
+        )
+
+    for issue in validate_test_coverage(
+        ctx.requirements_doc,
+        ctx.invariants_doc,
+        ctx.evidence,
+        ctx.evidence_is_fresh,
+    ):
+        category = (
+            "implementation"
+            if issue.code == "TEST_BINDING_MISSING"
+            else "verification"
+        )
+        ctx.block(
+            issue.code,
+            category,
+            issue.message,
+            requirement_id=issue.requirement_id,
+            invariant_id=issue.invariant_id,
+        )
+
+
+def _validate_complexity_review_artifact(ctx: _StandardGateContext) -> None:
+    from harness import source_access
+
+    review_path = ctx.harness_dir / "evidence" / "complexity-review.json"
+    try:
+        review = json.loads(source_access.read_text(review_path))
+        validate_schema(review, "evidence.schema.json", review_path)
+    except (OSError, json.JSONDecodeError, InvalidHarnessState):
+        ctx.block(
+            "COMPLEXITY_REVIEW_MISSING",
+            "verification",
+            "missing complexity-review evidence",
+            source="complexity-review",
+        )
+        return
+    try:
+        validate_evidence(
+            review,
+            current_head=ctx.head,
+            current_workspace=ctx.current_workspace,
+            expected_success=True,
+        )
+    except EvidenceValidationError as exc:
+        ctx.block(
+            str(exc).split(":", 1)[0],
+            "verification",
+            f"complexity-review evidence invalid: {exc}",
+            source="complexity-review",
+        )
+        return
+    try:
+        expected_files, expected_refs = project_typed_scope(
+            ctx.task,
+            ctx.impact.get("impact") or {},
+            inspected_paths=observability_inspected_paths(ctx.harness_dir),
+        )
+    except WorkspaceError as exc:
+        raise InvalidHarnessState(f"IMPACT_CONTRACT_INVALID: {exc}") from exc
+    recorded_files, recorded_refs = claimed_scope_sets(
+        review.get("review_scope") or {}
+    )
+    if set(recorded_files) != set(expected_files) or set(recorded_refs) != set(
+        expected_refs
+    ):
+        ctx.block(
+            "COMPLEXITY_REVIEW_STALE",
+            "verification",
+            "complexity review scope is stale",
+            source="complexity-review",
+        )
+    checks = review.get("checks") or {}
+    if set(checks) != {"delete", "reuse", "stdlib", "native", "yagni", "shrink"}:
+        ctx.block(
+            "COMPLEXITY_REVIEW_STALE",
+            "verification",
+            "complexity review checks are missing",
+            source="complexity-review",
+        )
+
+
+def _check_gate_complexity(ctx: _StandardGateContext) -> None:
+    complexity_cfg = ctx.gate_cfg.get("complexity", {})
+    if not complexity_cfg.get("required", False):
+        return
+    _validate_complexity_review_artifact(ctx)
+    blocking = set(complexity_cfg.get("blocking", ["high"]))
+    for finding in ctx.findings:
+        if (
+            finding.get("id", "").startswith("CPLX-")
+            and finding.get("status") == "open"
+            and finding.get("severity") in blocking
+        ):
+            ctx.block(
+                "IMPLEMENTATION_INCOMPLETE",
+                "implementation",
+                f"{finding['severity'].title()} complexity finding {finding['id']} is open",
+                finding_id=finding["id"],
+            )
+
+
+def _check_gate_plan_reconciliation(
+    ctx: _StandardGateContext,
+) -> PlanAssessment | None:
+    from .decision import DecisionError
+
+    if not (ctx.task.get("plan_reconciliation") or {}).get("enabled"):
+        return None
+    try:
+        plan, execution = load_plan_artifacts(ctx.harness_dir, optional=True)
+        plan_assessment = assess_plan_reconciliation_documents(
+            ctx.harness_dir,
+            ctx.task,
+            plan,
+            execution,
+            head=ctx.head,
+            workspace=ctx.current_workspace,
+        )
+    except DecisionError:
+        if not any(
+            blocker.code == "DECISION_REFERENCE_INVALID" for blocker in ctx.blockers
+        ):
+            ctx.block(
+                "DECISION_REFERENCE_INVALID",
+                "harness",
+                "decision record is invalid",
+            )
+        return None
+    except (PlanArtifactError, WorkspaceError) as exc:
+        raise InvalidHarnessState(str(exc)) from exc
+    if plan_assessment is not None:
+        ctx.blockers.extend(plan_assessment.blockers)
+    return plan_assessment
+
+
+def _evaluate_gate(
+    harness_dir: Path,
+    head: str | None = None,
+    allow_converged: bool = False,
+    allow_preflight: bool = False,
+    architecture_assessment=None,
+    workspace=None,
+) -> tuple[str, list, PlanAssessment | None, object | None]:
+    """Return status, blockers, optional Plan and Architecture assessments."""
+    from harness import source_access
+
+    from .diagnosability import gate_blockers
+
+    task = _load_yaml(harness_dir / "current-task.yaml")
+    validate_schema(task, "task.schema.json", harness_dir / "current-task.yaml")
+    _validate_gate_task_and_risk(
+        task, allow_converged=allow_converged, allow_preflight=allow_preflight
+    )
+
+    resolved_head, current_workspace, working_paths = _resolve_gate_workspace(
+        head, workspace
+    )
     gate_doc = _load_yaml(harness_dir / "gate.yaml")
     validate_schema(gate_doc, "gate.schema.json", harness_dir / "gate.yaml")
     if (task.get("risk") or {}).get("profile") == "FAST":
-        status, blockers = run_fast_gate(
-            task, harness_dir, head, current_workspace, working_paths=working_paths
+        status, fast_blockers = run_fast_gate(
+            task,
+            harness_dir,
+            resolved_head,
+            current_workspace,
+            working_paths=working_paths,
         )
-        return status, blockers, None, None
+        return status, fast_blockers, None, None
 
     gate_cfg = gate_doc["gate"]
     if architecture_assessment is None:
@@ -799,568 +1473,40 @@ def _evaluate_gate(
     impact_path = harness_dir / "impact.yaml"
     impact = _load_yaml(impact_path) if source_access.exists(impact_path) else {}
 
-    _validate_finding_proofs(harness_dir, findings, impact, head, current_workspace)
-
-    blockers: list[GateBlocker] = list(architecture_assessment.blockers)
-
-    def block(code: str, category: str, message: str, **identity) -> None:
-        blockers.append(
-            GateBlocker(
-                code,
-                category,
-                message,
-                recover_to=RECOVERY_POLICY.get(code),
-                **identity,
-            )
-        )
-
-    from .diagnosability import gate_blockers
-
-    blockers.extend(
-        gate_blockers(harness_dir, task, head=head, workspace=current_workspace)
+    _validate_finding_proofs(
+        harness_dir, findings, impact, resolved_head, current_workspace
     )
 
-    # Persisted decision facts are task constraints, not advisory chat context.
-    from .decision import DecisionError, load_decision, load_decisions
-
-    try:
-        decisions = load_decisions(harness_dir)
-    except DecisionError:
-        block("DECISION_REFERENCE_INVALID", "harness", "decision record is invalid")
-        decisions = []
-    decisions = [
-        record for record in decisions if record["task_id"] == task["task"]["id"]
-    ]
-    by_id = {record["id"]: record for record in decisions}
-    active_topics: set[str] = set()
-    for decision in decisions:
-        if decision["status"] == "PROPOSED":
-            block(
-                "DECISION_UNRESOLVED", "harness", f"{decision['id']} is still PROPOSED"
-            )
-        supersedes = decision["supersedes"]
-        superseded_by = decision["superseded_by"]
-        if (
-            supersedes
-            and by_id.get(supersedes, {}).get("superseded_by") != decision["id"]
-        ):
-            block(
-                "DECISION_SUPERSEDE_INVALID",
-                "harness",
-                f"{decision['id']} has invalid supersedes link",
-            )
-        if (
-            superseded_by
-            and by_id.get(superseded_by, {}).get("supersedes") != decision["id"]
-        ):
-            block(
-                "DECISION_SUPERSEDE_INVALID",
-                "harness",
-                f"{decision['id']} has invalid superseded_by link",
-            )
-        if decision["status"] == "ACCEPTED" and not superseded_by:
-            if decision["topic"] in active_topics:
-                block(
-                    "DECISION_CONFLICT",
-                    "harness",
-                    f"multiple active decisions for {decision['topic']}",
-                )
-            active_topics.add(decision["topic"])
-
-    # Declared external boundaries require a persisted contract and explicit release facts.
-    from .interface_contract import InterfaceContractError, load_interface_contracts
-
-    try:
-        interface_contracts = {
-            record["id"]: record for record in load_interface_contracts(harness_dir)
-        }
-    except InterfaceContractError:
-        interface_contracts = {}
-        block(
-            "INTERFACE_CONTRACT_MISSING",
-            "harness",
-            "interface contract record is invalid",
+    ctx = _StandardGateContext(
+        harness_dir=harness_dir,
+        task=task,
+        gate_cfg=gate_cfg,
+        head=resolved_head,
+        current_workspace=current_workspace,
+        requirements_doc=requirements_doc,
+        invariants_doc=invariants_doc,
+        evidence=evidence,
+        findings=findings,
+        impact=impact,
+        blockers=list(architecture_assessment.blockers),
+    )
+    ctx.blockers.extend(
+        gate_blockers(
+            harness_dir, task, head=resolved_head, workspace=current_workspace
         )
-    external_interfaces = [
-        item
-        for item in impact.get("impact", {}).get("interfaces", [])
-        if item.get("visibility") == "external"
-    ]
-    for declared in external_interfaces:
-        if declared.get("visibility") != "external":
-            continue
-        contract = interface_contracts.get(declared.get("contract_id"))
-        if contract is None:
-            block(
-                "INTERFACE_CONTRACT_MISSING",
-                "harness",
-                f"{declared.get('id')} has no interface contract",
-            )
-            continue
-        if contract["task_id"] != task["task"]["id"]:
-            reused_refs = declared.get("reused_contract_refs") or []
-            if contract["id"] not in reused_refs:
-                block(
-                    "INTERFACE_CONTRACT_TASK_MISMATCH",
-                    "harness",
-                    f"{contract['id']} belongs to another task",
-                )
-                continue
-        has_accepted_decision_ref = False
-        for decision_ref in contract.get("decision_refs") or []:
-            try:
-                referenced_decision = load_decision(harness_dir, decision_ref)
-            except DecisionError as exc:
-                code = (
-                    "DECISION_REFERENCE_NOT_FOUND"
-                    if str(exc) == "DECISION_NOT_FOUND"
-                    else "DECISION_REFERENCE_INVALID"
-                )
-                block(code, "harness", f"{contract['id']} decision reference invalid")
-                continue
-            if referenced_decision["status"] != "ACCEPTED" or referenced_decision.get(
-                "superseded_by"
-            ):
-                block(
-                    "DECISION_REFERENCE_STATUS_INVALID",
-                    "harness",
-                    f"{contract['id']} decision reference is not active",
-                )
-            else:
-                has_accepted_decision_ref = True
-        compatibility = contract.get("compatibility", {}).get("classification")
-        if compatibility not in {"compatible", "breaking"}:
-            block(
-                "INTERFACE_COMPATIBILITY_UNDECLARED",
-                "harness",
-                f"{contract['id']} lacks compatibility classification",
-            )
-        elif compatibility == "breaking" and not has_accepted_decision_ref:
-            block(
-                "INTERFACE_BREAKING_CHANGE_UNAPPROVED",
-                "harness",
-                f"{contract['id']} is unapproved breaking change",
-            )
-        verification_refs = contract.get("verification") or []
-        if not verification_refs:
-            block(
-                "INTERFACE_VERIFICATION_MISSING",
-                "verification",
-                f"{contract['id']} has no interface verification",
-            )
-            continue
-        for reference in verification_refs:
-            try:
-                evidence_record = json.loads(
-                    source_access.read_text(evidence_path(harness_dir, reference))
-                )
-                validate_evidence(
-                    evidence_record,
-                    current_head=head,
-                    current_workspace=current_workspace,
-                    expected_success=True,
-                )
-            except (
-                OSError,
-                json.JSONDecodeError,
-                EvidenceReferenceError,
-                EvidenceValidationError,
-            ):
-                block(
-                    "INTERFACE_VERIFICATION_MISSING",
-                    "verification",
-                    f"{contract['id']} interface verification is missing or stale",
-                )
-                break
+    )
+    _check_gate_decisions(ctx)
+    _check_gate_external_interfaces(ctx)
+    _check_gate_requirements(ctx)
+    _check_gate_invariants(ctx)
+    _check_gate_verification_and_test_plan(ctx)
+    _check_gate_complexity(ctx)
+    _append_live_alignment_drift(harness_dir, task, findings, ctx.block)
+    plan_assessment = _check_gate_plan_reconciliation(ctx)
+    ctx.blockers.extend(_defect_finding_blockers(findings, gate_cfg))
 
-    if external_interfaces:
-        review_path = harness_dir / "evidence" / "interface-review.json"
-        try:
-            review_record = json.loads(source_access.read_text(review_path))
-            validate_evidence(
-                review_record,
-                current_head=head,
-                current_workspace=current_workspace,
-                expected_success=True,
-            )
-            if review_record.get("type") != "review" or any(
-                value == "fail" for value in review_record.get("checks", {}).values()
-            ):
-                raise ValueError("invalid interface review")
-            expected_files, expected_refs = project_typed_scope(
-                task,
-                impact.get("impact") or {},
-                inspected_paths=observability_inspected_paths(harness_dir),
-            )
-            recorded_files, recorded_refs = claimed_scope_sets(
-                review_record.get("review_scope") or {}
-            )
-            if set(recorded_files) != set(expected_files) or set(recorded_refs) != set(
-                expected_refs
-            ):
-                raise ValueError("interface review scope is stale")
-            expected_contracts = {
-                item.get("contract_id") or item.get("id")
-                for item in external_interfaces
-            }
-            if expected_contracts - set(review_record.get("contracts") or []):
-                raise ValueError("interface review contracts are incomplete")
-        except (OSError, json.JSONDecodeError, EvidenceValidationError, ValueError):
-            block(
-                "INTERFACE_VERIFICATION_MISSING",
-                "verification",
-                "missing or stale interface review",
-            )
-
-    # 1. Requirements: priority=must must be verified WITH fresh evidence.
-    # A self-declared status=verified carries no weight on its own: each
-    # verified must-requirement needs >=1 evidence ref resolving to an
-    # evidence file that exists, ran successfully, and matches HEAD.
-    req_cfg = gate_cfg.get("requirements", {})
-    if req_cfg.get("must_verified", True):
-        for req in requirements_doc.get("requirements", []):
-            if req.get("priority") != "must":
-                continue
-            if req.get("status") != "verified":
-                block(
-                    "REQUIREMENT_UNVERIFIED",
-                    "verification",
-                    f"{req.get('id')} not verified",
-                    requirement_id=req.get("id"),
-                )
-                continue
-            refs = req.get("evidence") or []
-            if not refs:
-                block(
-                    "EVIDENCE_MISSING",
-                    "verification",
-                    f"{req.get('id')} verified without evidence",
-                    requirement_id=req.get("id"),
-                )
-                continue
-            for ref in refs:
-                name = ref if isinstance(ref, str) else (ref or {}).get("ref", "")
-                if not name:
-                    block(
-                        "EVIDENCE_MISSING",
-                        "verification",
-                        f"{req.get('id')} has an empty evidence ref",
-                        requirement_id=req.get("id"),
-                    )
-                    continue
-                try:
-                    path = evidence_path(harness_dir, name)
-                except EvidenceReferenceError:
-                    block(
-                        "EVIDENCE_MISSING",
-                        "verification",
-                        f"{req.get('id')} evidence reference invalid",
-                        requirement_id=req.get("id"),
-                    )
-                    continue
-                if not source_access.is_file(path):
-                    block(
-                        "EVIDENCE_MISSING",
-                        "verification",
-                        f"{req.get('id')} evidence missing: {path.name}",
-                        source=path.name,
-                        requirement_id=req.get("id"),
-                    )
-                    continue
-                try:
-                    ev = json.loads(source_access.read_text(path))
-                except json.JSONDecodeError as exc:
-                    raise InvalidHarnessState(f"bad JSON in {path}: {exc}")
-                try:
-                    validate_evidence(
-                        ev,
-                        current_head=head,
-                        current_workspace=current_workspace,
-                        expected_success=True,
-                    )
-                except EvidenceValidationError as exc:
-                    block(
-                        str(exc).split(":", 1)[0],
-                        "verification",
-                        f"{req.get('id')} evidence {path.name} invalid: {exc}",
-                        source=path.name,
-                        requirement_id=req.get("id"),
-                    )
-
-    # 2. Invariants: violated blocks; unproven blocks for critical/major.
-    # pending == not proven == BLOCKED. Only proven-safe (verified)
-    # invariants may pass the gate. Minor invariants are configurable via
-    # gate.invariants.minor_verified (default false).
-    inv_cfg = gate_cfg.get("invariants", {})
-    minor_verified = bool(inv_cfg.get("minor_verified", False))
-    for inv in invariants_doc.get("invariants", []):
-        status = inv.get("status")
-        severity = inv.get("severity")
-        iid = inv.get("id")
-        if status == "violated":
-            block(
-                "INVARIANT_VIOLATED",
-                "implementation",
-                f"{iid} violated",
-                invariant_id=iid,
-            )
-        elif status != "verified":
-            if severity in ("critical", "major"):
-                block(
-                    "INVARIANT_UNVERIFIED",
-                    "verification",
-                    f"{iid} not verified (pending {severity} invariant is not proven)",
-                    invariant_id=iid,
-                )
-            elif severity == "minor" and minor_verified:
-                block(
-                    "INVARIANT_UNVERIFIED",
-                    "verification",
-                    f"{iid} not verified",
-                    invariant_id=iid,
-                )
-        elif severity in ("critical", "major") or minor_verified:
-            refs = inv.get("verification") or []
-            if not refs:
-                block(
-                    "EVIDENCE_MISSING",
-                    "verification",
-                    f"{iid} verified without verification evidence",
-                    invariant_id=iid,
-                )
-            for ref in refs:
-                name = ref if isinstance(ref, str) else (ref or {}).get("ref", "")
-                try:
-                    path = evidence_path(harness_dir, name)
-                except EvidenceReferenceError:
-                    block(
-                        "EVIDENCE_MISSING",
-                        "verification",
-                        f"{iid} verification evidence reference invalid",
-                        invariant_id=iid,
-                    )
-                    continue
-                try:
-                    ev = json.loads(source_access.read_text(path))
-                except (OSError, json.JSONDecodeError):
-                    block(
-                        "EVIDENCE_MISSING",
-                        "verification",
-                        f"{iid} verification evidence missing: {name}",
-                        source=name,
-                        invariant_id=iid,
-                    )
-                    continue
-                try:
-                    validate_evidence(
-                        ev,
-                        current_head=head,
-                        current_workspace=current_workspace,
-                        expected_success=True,
-                    )
-                except EvidenceValidationError as exc:
-                    block(
-                        str(exc).split(":", 1)[0],
-                        "verification",
-                        f"{iid} verification evidence {name} invalid: {exc}",
-                        source=name,
-                        invariant_id=iid,
-                    )
-
-    # 3. Required verification evidence exists, exit_code==0, fresh HEAD.
-    ver_cfg = gate_cfg.get("verification", {})
-    for vtype, policy in ver_cfg.items():
-        if policy != "required":
-            continue
-        matching = [record for record in evidence if record.get("type") == vtype]
-        label = vtype.replace("_", "-")
-        if not matching:
-            block(
-                "EVIDENCE_MISSING",
-                "verification",
-                f"missing {label} evidence",
-                source=vtype,
-            )
-            continue
-        for ev in matching:
-            try:
-                validate_evidence(
-                    ev,
-                    current_head=head,
-                    current_workspace=current_workspace,
-                    expected_success=True,
-                )
-                break
-            except EvidenceValidationError as exc:
-                last_error = exc
-        else:
-            block(
-                str(last_error).split(":", 1)[0],
-                "verification",
-                f"{label} evidence invalid: {last_error}",
-                source=vtype,
-            )
-
-    # 3b. Test Plan: all non-FAST tasks must remain complete at Final Gate.
-    for issue in validate_test_plan(
-        requirements_doc, invariants_doc, repo_root=harness_dir.parent
-    ):
-        block(
-            "TEST_PLAN_INCOMPLETE",
-            "implementation",
-            issue.message,
-            requirement_id=issue.requirement_id,
-            invariant_id=issue.invariant_id,
-        )
-
-    # 3c. Test Plan: every automated binding needs fresh successful evidence.
-    def evidence_is_fresh(record):
-        try:
-            validate_evidence(
-                record,
-                current_head=head,
-                current_workspace=current_workspace,
-                expected_success=True,
-            )
-            return True
-        except EvidenceValidationError:
-            return False
-
-    for issue in validate_test_coverage(
-        requirements_doc, invariants_doc, evidence, evidence_is_fresh
-    ):
-        if issue.code == "TEST_BINDING_MISSING":
-            block(
-                issue.code,
-                "implementation",
-                issue.message,
-                requirement_id=issue.requirement_id,
-                invariant_id=issue.invariant_id,
-            )
-        else:
-            block(
-                issue.code,
-                "verification",
-                issue.message,
-                requirement_id=issue.requirement_id,
-                invariant_id=issue.invariant_id,
-            )
-
-    # 4. Complexity: required review evidence and configured open severities.
-    complexity_cfg = gate_cfg.get("complexity", {})
-    if complexity_cfg.get("required", False):
-        review_path = harness_dir / "evidence" / "complexity-review.json"
-        try:
-            review = json.loads(source_access.read_text(review_path))
-            validate_schema(review, "evidence.schema.json", review_path)
-        except (OSError, json.JSONDecodeError, InvalidHarnessState):
-            block(
-                "COMPLEXITY_REVIEW_MISSING",
-                "verification",
-                "missing complexity-review evidence",
-                source="complexity-review",
-            )
-        else:
-            try:
-                validate_evidence(
-                    review,
-                    current_head=head,
-                    current_workspace=current_workspace,
-                    expected_success=True,
-                )
-            except EvidenceValidationError as exc:
-                block(
-                    str(exc).split(":", 1)[0],
-                    "verification",
-                    f"complexity-review evidence invalid: {exc}",
-                    source="complexity-review",
-                )
-            else:
-                try:
-                    expected_files, expected_refs = project_typed_scope(
-                        task,
-                        impact.get("impact") or {},
-                        inspected_paths=observability_inspected_paths(harness_dir),
-                    )
-                except WorkspaceError as exc:
-                    raise InvalidHarnessState(f"IMPACT_CONTRACT_INVALID: {exc}") from exc
-                recorded_files, recorded_refs = claimed_scope_sets(
-                    review.get("review_scope") or {}
-                )
-                if set(recorded_files) != set(expected_files) or set(
-                    recorded_refs
-                ) != set(expected_refs):
-                    block(
-                        "COMPLEXITY_REVIEW_STALE",
-                        "verification",
-                        "complexity review scope is stale",
-                        source="complexity-review",
-                    )
-                checks = review.get("checks") or {}
-                if set(checks) != {
-                    "delete",
-                    "reuse",
-                    "stdlib",
-                    "native",
-                    "yagni",
-                    "shrink",
-                }:
-                    block(
-                        "COMPLEXITY_REVIEW_STALE",
-                        "verification",
-                        "complexity review checks are missing",
-                        source="complexity-review",
-                    )
-        blocking = set(complexity_cfg.get("blocking", ["high"]))
-        for finding in findings:
-            if (
-                finding.get("id", "").startswith("CPLX-")
-                and finding.get("status") == "open"
-                and finding.get("severity") in blocking
-            ):
-                block(
-                    "IMPLEMENTATION_INCOMPLETE",
-                    "implementation",
-                    f"{finding['severity'].title()} complexity finding {finding['id']} is open",
-                    finding_id=finding["id"],
-                )
-
-    # 5. Findings and live alignment drift.
-    _append_live_alignment_drift(harness_dir, task, findings, block)
-
-    plan_assessment = None
-    if (task.get("plan_reconciliation") or {}).get("enabled"):
-        try:
-            plan, execution = load_plan_artifacts(harness_dir, optional=True)
-            plan_assessment = assess_plan_reconciliation_documents(
-                harness_dir,
-                task,
-                plan,
-                execution,
-                head=head,
-                workspace=current_workspace,
-            )
-        except DecisionError:
-            if not any(
-                blocker.code == "DECISION_REFERENCE_INVALID"
-                for blocker in blockers
-            ):
-                block(
-                    "DECISION_REFERENCE_INVALID",
-                    "harness",
-                    "decision record is invalid",
-                )
-            # Skip decision-dependent Plan proof so Gate can persist BLOCKED.
-            plan_assessment = None
-        except (PlanArtifactError, WorkspaceError) as exc:
-            raise InvalidHarnessState(str(exc)) from exc
-        if plan_assessment is not None:
-            blockers.extend(plan_assessment.blockers)
-
-    blockers.extend(_defect_finding_blockers(findings, gate_cfg))
-
-    status = "PASS" if not blockers else "BLOCKED"
-    return status, blockers, plan_assessment, architecture_assessment
+    status = "PASS" if not ctx.blockers else "BLOCKED"
+    return status, ctx.blockers, plan_assessment, architecture_assessment
 
 
 @dataclass(frozen=True)
