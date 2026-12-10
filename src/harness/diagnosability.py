@@ -5,8 +5,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+from jsonschema import ValidationError
+
 from harness import source_access
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 from .transaction import StagedArtifact, publish, stage
 from .transaction_recovery import publication_admission
@@ -18,10 +21,6 @@ from .workspace import (
     scope_projection_mismatch,
     snapshot,
 )
-
-import yaml
-from jsonschema import ValidationError, validate
-
 
 CHECK_NAMES = (
     "business_keys",
@@ -47,17 +46,12 @@ def _invalid(message: str) -> None:
     raise ValueError(f"OBSERVABILITY_CONTRACT_INVALID: {message}")
 
 
-def _schema() -> dict:
-    try:
-        return read_schema("observability.schema.json")
-    except (OSError, json.JSONDecodeError) as exc:
-        _invalid(f"cannot load schema: {exc}")
-
-
 def validate_contract(document: dict, *, task_type: str | None) -> None:
     """Validate Contract shape plus conditional diagnosability rules."""
     try:
-        validate(document, _schema())
+        validate_resource("observability.schema.json", document)
+    except (OSError, json.JSONDecodeError) as exc:
+        _invalid(f"cannot load schema: {exc}")
     except ValidationError as exc:
         location = ".".join(str(part) for part in exc.absolute_path) or "$"
         _invalid(f"{location}: {exc.message}")
@@ -123,7 +117,7 @@ class DiagnosabilityReview:
 
 def validate_review_input(document: dict, *, task_id: str) -> DiagnosabilityReview:
     try:
-        validate(document, read_schema("diagnosability-review.schema.json"))
+        validate_resource("diagnosability-review.schema.json", document)
     except (OSError, json.JSONDecodeError, ValidationError) as exc:
         _invalid(f"review: {exc}")
     if document["task"] != task_id:
@@ -132,7 +126,7 @@ def validate_review_input(document: dict, *, task_id: str) -> DiagnosabilityRevi
     proposals = tuple(document.get("proposals", []))
     for proposal in proposals:
         try:
-            validate(proposal, read_schema("diagnosability-proposal.schema.json"))
+            validate_resource("diagnosability-proposal.schema.json", proposal)
         except ValidationError as exc:
             code = (
                 "DIAG_PROPOSAL_FIELD_REQUIRED"
@@ -202,7 +196,7 @@ def validate_review_readiness(
 def validate_review_evidence(record: dict) -> None:
     """Validate canonical persisted review evidence before Gate admission."""
     try:
-        validate(record, read_schema("diagnosability-review-evidence.schema.json"))
+        validate_resource("diagnosability-review-evidence.schema.json", record)
     except (OSError, json.JSONDecodeError, ValidationError) as exc:
         raise ValueError("DIAG_REVIEW_EVIDENCE_INVALID") from exc
     checks = record["checks"]
@@ -442,7 +436,7 @@ def _write_review_locked(
         )
     for finding in generated:
         try:
-            validate(finding, read_schema("diagnosability-finding.schema.json"))
+            validate_resource("diagnosability-finding.schema.json", finding)
         except ValidationError as exc:
             raise ValueError("DIAG_FINDING_INVALID") from exc
     findings = existing + generated

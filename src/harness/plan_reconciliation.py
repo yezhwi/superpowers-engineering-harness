@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from . import plan_automation
 from .blockers import GateBlocker
@@ -21,7 +21,7 @@ from .plan_execution import (
     append_plan_transition,
     replay_plan_execution,
 )
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 from .transaction import atomic_write
 from .transaction_recovery import publication_admission
 from .workspace import (
@@ -112,7 +112,7 @@ def _load_yaml(path: Path, schema_name: str) -> tuple[dict | None, PlanIssue | N
     document = None
     try:
         document = yaml.safe_load(source_access.read_text(path, encoding="utf-8"))
-        validate(document, read_schema(schema_name))
+        validate_resource(schema_name, document)
     except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:
         if schema_name == "plan-execution.schema.json" and isinstance(document, dict) and document.get("version") == 3:
             raise PlanArtifactError("PLAN_VERSIONED_INVALID") from None
@@ -155,10 +155,13 @@ def _validate_native_v3_documents(harness_dir, plan, execution, task=None):
     """
     if execution is None or execution.get("version") != 3:
         return
-    from .plan_surface_publication import PlanSurfaceAppendError, validate_published_append
+    from .plan_surface_publication import (
+        PlanSurfaceAppendError,
+        validate_published_append,
+    )
 
     try:
-        validate(execution, read_schema("plan-execution.schema.json"))
+        validate_resource("plan-execution.schema.json", execution)
         published = validate_published_append(harness_dir)
         if (published["plan"] != plan or published["execution"] != execution
                 or (task is not None and execution["task_id"] != task.get("task", {}).get("id"))):
@@ -476,7 +479,7 @@ def _qualified_cases(harness_dir: Path) -> dict[str, dict]:
         except (OSError, UnicodeError, yaml.YAMLError) as exc:
             raise PlanArtifactError(f"PLAN_SOURCE_INVALID: {path}") from exc
         try:
-            validate(document, read_schema(schema_name))
+            validate_resource(schema_name, document)
         except ValidationError as exc:
             raise PlanArtifactError(f"PLAN_SOURCE_INVALID: {path}") from exc
         for record in document[key]:
@@ -1510,7 +1513,7 @@ def sync_plan_fingerprint(harness_dir: Path) -> bool:
             return False
         execution["plan"]["fingerprint"] = fingerprint
         try:
-            validate(execution, read_schema("plan-execution.schema.json"))
+            validate_resource("plan-execution.schema.json", execution)
         except ValidationError as exc:
             raise PlanMutationError("PLAN_DISPOSITION_INVALID") from exc
         atomic_write(
@@ -1589,7 +1592,7 @@ def mutate_plan_execution(
                 raise PlanMutationError("PLAN_DISPOSITION_INVALID")
 
         try:
-            validate(candidate, read_schema("plan-execution.schema.json"))
+            validate_resource("plan-execution.schema.json", candidate)
         except ValidationError as exc:
             raise PlanMutationError("PLAN_DISPOSITION_INVALID") from exc
         if captured_v3 is not None:

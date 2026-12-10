@@ -1,18 +1,19 @@
 """Read-only experiment qualification. No GC authority or destructive API."""
-from dataclasses import dataclass, field
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from dataclasses import dataclass, field
+from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 from harness.transaction_recovery import _locked
+
 from .archive import ReferenceOrigin, resolve_archive, validate_origin
 from .journal import _relative
 from .layout import StorageError, admit_storage, require_layout_admission
@@ -105,7 +106,7 @@ def _source_task(session, manifest):
     if handle.token['member_content_digest'] != source['sha256']:
         raise StorageError('STORE_PLAN_STALE')
     document = yaml.safe_load(handle.read_bytes())
-    validate(document, read_schema('task.schema.json'))
+    validate_resource('task.schema.json', document)
     if document['task']['id'] != source['id']:
         raise StorageError('STORE_IDENTITY_CHANGED')
     return document['state'] in {'DONE', 'ESCALATED'}
@@ -165,7 +166,7 @@ def classify_candidates(session, manifests: tuple[dict, ...], limits: dict) -> d
             scan.complete = False
             break
         try:
-            validate(manifest, read_schema('storage-experiment.schema.json'))
+            validate_resource('storage-experiment.schema.json', manifest)
             if (manifest['workspace_id'] != session.layout.identity['header']['workspace_id']
                     or manifest['store_id'] != session.layout.identity['header']['store_id']
                     or manifest['experiment_id'] in ids):

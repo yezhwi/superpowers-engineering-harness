@@ -13,7 +13,7 @@ from hashlib import sha256
 from pathlib import PurePosixPath
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from .plan_execution import (
     PlanExecutionError,
@@ -22,7 +22,7 @@ from .plan_execution import (
     replay_plan_execution,
     semantic_plan_fingerprint,
 )
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 
 
 class _InvalidVersion(ValueError):
@@ -38,23 +38,17 @@ def _keys(value, keys):
     _require(isinstance(value, dict) and set(value) == set(keys), "VERSIONED_STRUCTURE_INVALID")
 
 
-def _snapshot(value, schema):
+def _snapshot(value, schema_name: str, *, definition: str | None = None):
     _keys(value, ("raw_base64", "sha256"))
     raw = base64.b64decode(value["raw_base64"], validate=True)
     _require("sha256:" + sha256(raw).hexdigest() == value["sha256"], "VERSION_SNAPSHOT_CHANGED")
     document = yaml.safe_load(raw.decode("utf-8"))
-    validate(document, schema)
+    validate_resource(schema_name, document, definition=definition)
     return document
 
 
-def _definition(name):
-    schema = read_schema("plan-execution.schema.json")
-    return {"$schema": schema["$schema"], "$ref": "#/definitions/" + name,
-            "definitions": schema["definitions"]}
-
-
 def _validate_plan(plan):
-    validate(plan, read_schema("plan.schema.json"))
+    validate_resource("plan.schema.json", plan)
     ids = [item["id"] for item in plan["items"]]
     _require(len(ids) == len(set(ids)), "VERSION_PLAN_INVALID")
 
@@ -87,9 +81,9 @@ def _append_plan(plan, event, current, task_id):
     _require(event["item"] == current.active_item and
              current.items.get(event["item"], {}).get("status") == "IN_PROGRESS", "VERSION_ACTIVE_ITEM_REQUIRED")
     receipt = event["decision_receipt"]
-    validate(receipt, _definition("decisionReceipt"))
+    validate_resource("plan-execution.schema.json", receipt, definition="decisionReceipt")
     _require(receipt["task_id"] == task_id, "VERSION_TASK_MISMATCH")
-    after = _snapshot(event["plan"], read_schema("plan.schema.json"))
+    after = _snapshot(event["plan"], "plan.schema.json")
     _validate_plan(after)
     index = next(index for index, item in enumerate(plan["items"]) if item["id"] == event["item"])
     before_paths = plan["items"][index].get("surfaces", [])
@@ -112,9 +106,9 @@ def _replay(plan, execution):
     _require(isinstance(execution["events"], list) and type(execution["sequence"]) is int,
              "VERSIONED_STRUCTURE_INVALID")
     _keys(execution["base"], ("plan", "execution"))
-    current_plan = _snapshot(execution["base"]["plan"], read_schema("plan.schema.json"))
+    current_plan = _snapshot(execution["base"]["plan"], "plan.schema.json")
     _validate_plan(current_plan)
-    virtual = _snapshot(execution["base"]["execution"], _definition("executionV2"))
+    virtual = _snapshot(execution["base"]["execution"], "plan-execution.schema.json", definition="executionV2")
     current = replay_plan_execution(current_plan, virtual)
     _require(not current.issues, current.issues[0].code if current.issues else "VERSIONED_STRUCTURE_INVALID")
     for transition in virtual["transitions"]:
@@ -136,13 +130,13 @@ def _replay(plan, execution):
                      event["plan_fingerprint"] == semantic_plan_fingerprint(current_plan),
                      "VERSION_LINK_MISMATCH")
             transition = event["transition"]
-            validate(transition, _definition("transition"))
+            validate_resource("plan-execution.schema.json", transition, definition="transition")
             _require(transition["sequence"] == sequence, "SEQUENCE_NONCONTIGUOUS")
             _proof_scope(current_plan, transition)
             virtual = append_plan_transition(current_plan, virtual, transition)
             current = replay_plan_execution(current_plan, virtual)
     _validate_plan(plan)
-    validate(execution["plan"], _definition("planIdentity"))
+    validate_resource("plan-execution.schema.json", execution["plan"], definition="planIdentity")
     _require(plan == current_plan and execution["plan"]["fingerprint"] == semantic_plan_fingerprint(plan),
              "FINGERPRINT_MISMATCH")
     _require(execution["items"] == current.items, "PROJECTION_MISMATCH")

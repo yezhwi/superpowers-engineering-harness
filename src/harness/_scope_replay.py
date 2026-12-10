@@ -8,7 +8,7 @@ import hashlib
 from pathlib import Path, PureWindowsPath
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from . import source_access, transaction
 from .blockers import GateBlocker, is_user_authority_blocker
@@ -16,7 +16,7 @@ from .context.freshness import capture, contained_path, digest
 from .context.integrity import _load_stable
 from .context.model import ContextBuildError
 from .evidence_plan import inspect_declared_test
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 from .telemetry_lock import telemetry_lock
 
 SCOPE_FILES = ('test-scope-baseline.yaml', 'test-scope-audit.yaml', 'test-scope-seal.yaml')
@@ -45,7 +45,7 @@ def _read(root: Path, name: str, schema: str | None = None):
     data = source_access.read_regular_bytes_beneath(root / name, root.parent)
     document = yaml.safe_load(data)
     if schema:
-        validate(document, read_schema(schema))
+        validate_resource(schema, document)
     if not isinstance(document, dict):
         raise TestScopeError()
     return document, data
@@ -95,8 +95,8 @@ def new_scope_artifacts(harness_dir: Path) -> list[transaction.StagedArtifact]:
 def _genesis_artifacts(task, task_bytes, impact_bytes, gate, tests):
     """Pure creation-only projection, shared by ordinary init and owned turnover."""
     try:
-        validate(task, read_schema('task.schema.json'))
-        validate(gate, read_schema('gate.schema.json'))
+        validate_resource('task.schema.json', task)
+        validate_resource('gate.schema.json', gate)
         if task['state'] != 'CREATED' or yaml.safe_load(task_bytes) != task:
             raise TestScopeError()
         gate = copy.deepcopy(gate)
@@ -113,7 +113,7 @@ def _genesis_artifacts(task, task_bytes, impact_bytes, gate, tests):
         documents = dict(zip(SCOPE_FILES, (baseline, audit, seal), strict=True))
         documents['gate.yaml'] = gate
         for name, document in documents.items():
-            validate(document, read_schema(name.removesuffix('.yaml') + '.schema.json'))
+            validate_resource(name.removesuffix('.yaml') + '.schema.json', document)
         return [transaction.StagedArtifact(name, encode(document)) for name, document in documents.items()]
     except (OSError, KeyError, TypeError, yaml.YAMLError, ValidationError, ContextBuildError) as exc:
         raise TestScopeError() from exc
@@ -584,7 +584,7 @@ def _verify_reconstructed_origin(root, task, baseline, seal):
 def _prepare_reconciliation(root, proposal):
     """Prepare exact selected scope grant and projected mappings without writes."""
     try:
-        validate(proposal, read_schema('impact-reconcile.schema.json'))
+        validate_resource('impact-reconcile.schema.json', proposal)
     except ValidationError as exc:
         raise TestScopeError(UNAUTHORIZED) from exc
     sources, expected, prior_bindings, prior_retired, prior_targets = _replay_scope(root)
@@ -711,7 +711,7 @@ def apply_reconciliation(harness_dir: Path, proposal: dict) -> dict:
 def migrate_test_scope(harness_dir: Path, proposal: dict) -> dict:
     """Explicit selected original-set approval. Never retires reduced paths."""
     try:
-        validate(proposal, read_schema('test-scope-migration.schema.json'))
+        validate_resource('test-scope-migration.schema.json', proposal)
     except ValidationError as exc:
         raise TestScopeError(UNAUTHORIZED) from exc
     root = harness_dir.absolute()

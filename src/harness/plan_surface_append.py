@@ -11,12 +11,12 @@ from hashlib import sha256
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from . import decision, source_access
 from .plan_execution import replay_plan_execution, semantic_plan_fingerprint
 from .plan_versioning import _surface_path, _validate_plan
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024
 
@@ -149,7 +149,7 @@ def preview_surface_append(root: Path, item_id: str, surfaces: tuple[str, ...], 
             return current, _load(current.content)
 
         task_source, task = read("current-task.yaml")
-        validate(task, read_schema("task.schema.json"))
+        validate_resource("task.schema.json", task)
         _require(task["state"] == "IMPLEMENTING" and task.get("plan_reconciliation", {}).get("enabled") is True
                  and task["plan_reconciliation"].get("mode") == "task_and_final", "PLAN_SURFACE_STATE_INVALID")
         task_id = task["task"]["id"]
@@ -161,7 +161,7 @@ def preview_surface_append(root: Path, item_id: str, surfaces: tuple[str, ...], 
         execution_source, execution = read("plan-execution.yaml")
         _require(type(execution.get("version")) is int and execution["version"] in {2, 3},
                  "PLAN_SURFACE_VERSION_UNSUPPORTED")
-        validate(execution, read_schema("plan-execution.schema.json"))
+        validate_resource("plan-execution.schema.json", execution)
         if execution["version"] == 3:
             from .plan_surface_publication import validate_published_append
 
@@ -181,9 +181,7 @@ def preview_surface_append(root: Path, item_id: str, surfaces: tuple[str, ...], 
                    "plan_fingerprint": semantic_plan_fingerprint(plan), "execution_version": execution["version"],
                    "sequence": execution["sequence"], "append_surfaces": sorted(surfaces, key=lambda path: path.encode("utf-8")),
                    "reason": reason}
-        schema = read_schema("decision.schema.json")
-        validate(preview, {"$schema": schema["$schema"], "$ref": "#/definitions/planSurfacePreview",
-                           "definitions": schema["definitions"]})
+        validate_resource("decision.schema.json", preview, definition="planSurfacePreview")
         digest = _digest(preview)
         authority = _authority(read, task_id, preview, digest, decision_id) if decision_id is not None else None
         for name, original in sources.items():

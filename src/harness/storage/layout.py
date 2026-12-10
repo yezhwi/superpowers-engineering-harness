@@ -3,17 +3,17 @@
 Directory identity is separate from file content. A pathname or matching bytes
 never grant ownership; malformed/partially initialized storage fails closed.
 """
+import os
+import stat
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-import os
-import stat
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 CAPABILITY = "harness-storage-layout/v1"
 _LIMIT = 256 * 1024
@@ -64,7 +64,7 @@ def _document(path, repo):
         raise StorageError("STORE_IDENTITY_CHANGED")
     if result.get("version") != 1 or result.get("capabilities") != [CAPABILITY]:
         raise StorageError("STORE_READER_UNSUPPORTED")
-    validate(result, read_schema("storage-layout.schema.json"))
+    validate_resource("storage-layout.schema.json", result)
     return result
 
 
@@ -190,7 +190,10 @@ def require_layout_admission(harness_root):
 
 @contextmanager
 def admit_storage(harness_root: Path):
-    from harness.transaction_recovery import PublicationAdmissionError, publication_admission
+    from harness.transaction_recovery import (
+        PublicationAdmissionError,
+        publication_admission,
+    )
 
     root = Path(harness_root).absolute()
     try:

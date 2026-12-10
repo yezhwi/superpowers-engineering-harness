@@ -7,7 +7,7 @@ from itertools import combinations
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from .collect_evidence import command_covers_test, record_covers_test
 from .evidence_validator import (
@@ -16,7 +16,7 @@ from .evidence_validator import (
     project_evidence,
 )
 from .paths import evidence_receipt_order
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 from .workspace import changed_paths_since, protected_user_changes_fingerprint
 
 _MAX_CANDIDATES = 16
@@ -149,7 +149,7 @@ def _qualified_cases(harness_dir: Path) -> dict[str, dict[str, dict]]:
         path = harness_dir / filename
         try:
             document = yaml.safe_load(source_access.read_text(path, encoding="utf-8"))
-            validate(document, read_schema(schema_name))
+            validate_resource(schema_name, document)
         except FileNotFoundError:
             continue
         except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:

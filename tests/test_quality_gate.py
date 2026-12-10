@@ -539,7 +539,7 @@ def test_gate_cli_maps_context_source_errors_to_invalid_harness_state(
             "CONTEXT_REFERENCE_BROKEN", "unregistered schema resource"
         )
 
-    monkeypatch.setattr(schema_resources, "read_schema", boom)
+    monkeypatch.setattr(schema_resources, "_resource_bytes", boom)
     assert controlplane.cmd_gate() == 2
     captured = capsys.readouterr()
     assert "INVALID_HARNESS_STATE" in captured.err

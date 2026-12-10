@@ -6,10 +6,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 from .paths import (
     EvidenceReferenceError,
@@ -42,9 +42,8 @@ def _path(harness_dir: Path, contract_id: str) -> Path:
 
 
 def _validate(record: dict) -> None:
-    schema = read_schema("interface-contract.schema.json")
     try:
-        validate(record, schema)
+        validate_resource("interface-contract.schema.json", record)
     except ValidationError as exc:
         raise InterfaceContractError("INTERFACE_CONTRACT_INVALID") from exc
     if (

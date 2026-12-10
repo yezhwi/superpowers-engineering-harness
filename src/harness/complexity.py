@@ -4,16 +4,13 @@ import datetime
 import json
 from pathlib import Path
 
+import yaml
+from jsonschema import ValidationError
+
+from .schema_resources import validate_resource
 from .transaction import StagedArtifact, publish, stage
 from .transaction_recovery import publication_admission
 from .workspace import git_head, snapshot
-
-import yaml
-from jsonschema import ValidationError, validate
-
-from importlib import resources
-
-SCHEMAS_DIR = resources.files("harness").joinpath("schemas")
 
 LADDER = (
     ("reuse", "reuse"),
@@ -23,17 +20,13 @@ LADDER = (
 )
 
 
-def _schema(name: str) -> dict:
-    return json.loads((SCHEMAS_DIR / name).read_text())
-
-
 def _invalid(message: str) -> None:
     raise ValidationError(message)
 
 
 def validate_minimal_decision(document: dict) -> None:
     """Validate Decision Ladder shape and ordered short-circuit semantics."""
-    validate(document, _schema("minimal-implementation.schema.json"))
+    validate_resource("minimal-implementation.schema.json", document)
     checks = document["checks"]
     decision = document["decision"]["approach"]
 
@@ -71,7 +64,7 @@ def validate_minimal_decision(document: dict) -> None:
 
 def validate_complexity_finding(document: dict) -> None:
     """Validate one evidence-backed complexity finding."""
-    validate(document, _schema("complexity-finding.schema.json"))
+    validate_resource("complexity-finding.schema.json", document)
 
 
 def validate_complexity_checks(review: dict) -> None:

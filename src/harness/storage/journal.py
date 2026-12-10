@@ -17,13 +17,14 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import publication_fs as fs
 from harness.publication_journal import _write_new
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 from harness.telemetry_lock import telemetry_lock
 from harness.transaction_recovery import _locked, _pending_paths
+
 from .layout import StorageError, require_layout_admission
 
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -49,7 +50,7 @@ def _id(info):
 
 def _validate(document):
     try:
-        validate(document, read_schema("storage-operation.schema.json"))
+        validate_resource("storage-operation.schema.json", document)
     except (ValidationError, ValueError, TypeError, RecursionError) as error:
         raise _blocked() from error
 
@@ -333,7 +334,11 @@ def _plan_paths(plan):
 
 
 def _payload(document, state, action):
-    from .archive import render_archive_descriptor, render_history_overlay, validate_reservation
+    from .archive import (
+        render_archive_descriptor,
+        render_history_overlay,
+        validate_reservation,
+    )
 
     try:
         if action['kind'] == 'candidate_binding':

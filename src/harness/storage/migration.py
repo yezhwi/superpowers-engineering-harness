@@ -4,24 +4,26 @@ No directory apply is enabled until the activation/turnover consumer set is
 qualified together. Planning never installs a store or creates a Decision.
 """
 import base64
-from copy import deepcopy
-from dataclasses import dataclass
-from pathlib import Path
 import hashlib
 import json
 import os
 import re
 import stat
+from copy import deepcopy
+from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
 from harness.decision import DecisionError, load_decision, load_decision_index
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 from harness.workspace import WorkspaceError, snapshot
+
 from .layout import CAPABILITY, StorageError, admit_storage
+
 
 @dataclass(frozen=True)
 class StorageRequest:
@@ -385,30 +387,30 @@ def render_layout_metadata(document, state, action):
                   'store_identity': state.objects[private]['identity'], 'capabilities': [CAPABILITY]}
         if value.get('format') == 2:
             result['activation_operation_id'] = plan['operation_id']
-        validate(result, read_schema('storage-layout.schema.json'))
+        validate_resource('storage-layout.schema.json', result)
     elif role == 'binding':
         result = {'version': 1, 'kind': 'binding', 'store_id': plan['store_id'], 'workspace_id': plan['workspace_id'],
                   'generation_id': plan['candidate_generation_id'], 'root_identity': document['root_identity'],
                   'store_identity': state.objects['.harness-store']['identity'], 'capabilities': [CAPABILITY]}
         if value.get('format') == 2:
             result.update(operation_id=plan['operation_id'], task_id=plan['task_id'])
-        validate(result, read_schema('storage-layout.schema.json'))
+        validate_resource('storage-layout.schema.json', result)
     elif role == 'index':
         result = {'version': 1, 'kind': 'storage_history', 'store_id': plan['store_id'],
                   'workspace_id': plan['workspace_id'], 'archives': {}, 'aliases': [],
                   'reserved_task_ids': [plan['task_id']]}
-        validate(result, read_schema('storage-history.schema.json'))
+        validate_resource('storage-history.schema.json', result)
     else:
         result = value['gate']
-        validate(result, read_schema('gate.schema.json'))
+        validate_resource('gate.schema.json', result)
         result['gate']['storage_layout'] = {'version': 1, 'required_capabilities': [CAPABILITY]}
-        validate(result, read_schema('gate.schema.json'))
+        validate_resource('gate.schema.json', result)
     return _encoded(result)
 
 
 def _require_plan(plan):
     try:
-        validate(plan, read_schema("storage-operation.schema.json"))
+        validate_resource("storage-operation.schema.json", plan)
         if plan.get("kind") != "storage_plan" or plan.get("plan_digest") != _digest({
                 key: value for key, value in plan.items() if key != "plan_digest"}):
             raise StorageError("STORE_PLAN_STALE")

@@ -7,9 +7,9 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 if TYPE_CHECKING:
     from harness.architecture_gate import ArchitectureAssessment
@@ -123,7 +123,7 @@ def load_architecture_document(
     if type(size) is not int or size < 0 or size > _MAX_ARCHITECTURE_BYTES:
         raise ArchitectureError("ARCHITECTURE_SIZE_LIMIT", "canonical YAML exceeds 1 MiB")
     try:
-        validate(document, read_schema("architecture.schema.json"))
+        validate_resource("architecture.schema.json", document)
     except (ValidationError, TypeError) as exc:
         raise ArchitectureError("ARCHITECTURE_SCHEMA_INVALID", "schema validation failed") from exc
     assert isinstance(document, dict)

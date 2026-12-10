@@ -15,7 +15,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from . import publication_journal, source_access
 from .plan_execution import (
@@ -35,7 +35,7 @@ from .plan_surface_append import (
     _source_row,
     preview_surface_append,
 )
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 from .transaction_recovery import publication_admission
 
 _MEMBERS = ("plan-execution.yaml", "plan.yaml")
@@ -94,7 +94,7 @@ def _history(root, plan_raw, execution_raw):
              "PLAN_SURFACE_VERSION_UNSUPPORTED")
     replay = replay_plan_execution(plan, execution)
     _require(not replay.issues, "PLAN_SURFACE_HISTORY_INVALID")
-    validate(execution, read_schema("plan-execution.schema.json"))
+    validate_resource("plan-execution.schema.json", execution)
     before_plan_raw, current_plan = _blob(execution["base"]["plan"])
     before_execution_raw, virtual = _blob(execution["base"]["execution"])
     identity = source_access.node_identity_beneath(root, root, node_kind="directory")["identity"]
@@ -124,7 +124,7 @@ def _round_authority(execution, event, before_plan_raw, before_execution_raw, id
              and set(event["authorization"]) == {"task", "decision"}, "PLAN_SURFACE_HISTORY_INVALID")
     auth = event["authorization"]
     _, task = _blob(auth["task"], identity=True)
-    validate(task, read_schema("task.schema.json"))
+    validate_resource("task.schema.json", task)
     decision_raw, record = _blob(auth["decision"])
     receipt = event["decision_receipt"]
     _require(receipt["sha256"] == auth["decision"]["sha256"], "PLAN_SURFACE_HISTORY_INVALID")
@@ -163,7 +163,7 @@ def validate_published_append(root: Path) -> dict:
         sources = {name: _source(root, name) for name in (*_MEMBERS, "current-task.yaml")}
         plan, execution, last = _history(root, sources["plan.yaml"].content, sources["plan-execution.yaml"].content)
         task = _load(sources["current-task.yaml"].content)
-        validate(task, read_schema("task.schema.json"))
+        validate_resource("task.schema.json", task)
         _require(task["task"]["id"] == execution["task_id"], "PLAN_SURFACE_HISTORY_INVALID")
         _check_sources(root, sources)
         _require(source_access.node_identity_beneath(root, root, node_kind="directory")["identity"]
@@ -359,7 +359,7 @@ def _recover_surface_append(root: Path, publication_id: str) -> None:
         _, _, last = _history(root, plan_bytes, candidate)
         task_source = _source(root, "current-task.yaml")
         task = _load(task_source.content)
-        validate(task, read_schema("task.schema.json"))
+        validate_resource("task.schema.json", task)
         _require(task["task"]["id"] == execution["task_id"], "PLAN_SURFACE_RECOVERY_BLOCKED")
         for row in document["members"]:
             key = "plan_source" if row["path"] == "plan.yaml" else "execution_source"

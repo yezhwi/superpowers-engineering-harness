@@ -234,3 +234,17 @@ def test_cli_lightweight_choices_stay_aligned_with_domain_constants():
 
     assert tuple(sorted(VALID_TYPES)) == cli._VALID_EVIDENCE_TYPES
     assert REPORTED_TRIGGERS == cli._REPORTED_TRIGGERS
+
+
+def test_remaining_domain_validators_avoid_uncompiled_read_schema_validate():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent / "src" / "harness"
+    offenders = []
+    for path in sorted(root.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        if "validate(" in text and "read_schema(" in text:
+            for lineno, line in enumerate(text.splitlines(), 1):
+                if "validate(" in line and "read_schema(" in line:
+                    offenders.append(f"{path.relative_to(root)}:{lineno}: {line.strip()}")
+    assert offenders == []

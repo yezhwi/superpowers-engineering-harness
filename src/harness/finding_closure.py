@@ -125,10 +125,12 @@ def publish_batch_closure(root, path, finding, references, *, critical_related_a
     """Called under transition's existing owner; publish only the selected Finding."""
     from copy import deepcopy
     from datetime import UTC, datetime
+
     import yaml
-    from jsonschema import ValidationError, validate
+    from jsonschema import ValidationError
+
     from . import transaction, workspace
-    from .schema_resources import read_schema
+    from .schema_resources import validate_resource
     from .transaction_recovery import _locked
 
     root, path = Path(root).absolute(), Path(path).absolute()
@@ -154,7 +156,7 @@ def publish_batch_closure(root, path, finding, references, *, critical_related_a
         candidate.pop('evidence', None)
         candidate.update(status='VERIFIED', verified_at=datetime.now(UTC).isoformat(),
                          closure_evidence=prepared['proof'])
-        validate(candidate, read_schema('adversarial-finding.schema.json'))
+        validate_resource('adversarial-finding.schema.json', candidate)
         payload = yaml.safe_dump(candidate, sort_keys=False, allow_unicode=True).encode()
         relative_path = path.relative_to(root)
         physical_root = root.resolve()

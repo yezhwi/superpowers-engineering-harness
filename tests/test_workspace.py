@@ -470,3 +470,81 @@ def test_ascii_workspace_fingerprint_stays_compatible_with_existing_material(tmp
     parts.extend([b"added.py", hashlib.sha256(b"new\n").digest()])
     expected = "sha256:" + hashlib.sha256(b"\0".join(parts)).hexdigest()
     assert snapshot(repo).fingerprint == expected
+
+
+def test_snapshot_deduplicates_layout_and_untracked_git_queries(tmp_path, monkeypatch):
+    from harness import workspace
+
+    repo = committed_repo(tmp_path)
+    (repo / "tracked.py").write_text("value = 2\n")
+    (repo / "untracked.py").write_text("value = 3\n")
+
+    layout_calls = 0
+    ls_files_calls = 0
+    orig_layout = workspace._product_layout
+    orig_run = workspace._run
+
+    def count_layout(root):
+        nonlocal layout_calls
+        layout_calls += 1
+        return orig_layout(root)
+
+    def count_run(root, *args):
+        nonlocal ls_files_calls
+        if args and args[0] == "ls-files":
+            ls_files_calls += 1
+        return orig_run(root, *args)
+
+    monkeypatch.setattr(workspace, "_product_layout", count_layout)
+    monkeypatch.setattr(workspace, "_run", count_run)
+
+    state = workspace.snapshot(repo)
+    assert state.changed_paths == ("tracked.py", "untracked.py")
+    assert layout_calls == 2, f"expected entry+exit layout checks only, got {layout_calls}"
+    assert ls_files_calls == 1, f"expected single untracked query, got {ls_files_calls}"
+
+
+def test_introducing_commit_returns_most_recent_commit_across_all_paths(tmp_path, monkeypatch):
+    from harness import workspace
+
+    repo = committed_repo(tmp_path)
+    (repo / "older.py").write_text("x = 1\n")
+    git(repo, "add", "older.py")
+    git(repo, "commit", "-qm", "add older")
+    older_sha = git(repo, "rev-parse", "HEAD")
+
+    (repo / "newer.py").write_text("y = 2\n")
+    git(repo, "add", "newer.py")
+    git(repo, "commit", "-qm", "add newer")
+    newer_sha = git(repo, "rev-parse", "HEAD")
+    assert older_sha != newer_sha
+
+    log_calls = 0
+    orig_query = workspace.run_git_query
+
+    def count_query(root, args, **kwargs):
+        nonlocal log_calls
+        if args and args[0] == "log":
+            log_calls += 1
+        return orig_query(root, args, **kwargs)
+
+    monkeypatch.setattr(workspace, "run_git_query", count_query)
+
+    found = workspace.introducing_commit("HEAD", ("older.py", "newer.py"), repo)
+    assert found is not None
+    assert found["commit"] == newer_sha
+    assert log_calls == 1
+    assert workspace.introducing_commit("HEAD", (), repo) is None
+    for bad_paths in (
+        ("older.py", "../escape.py"),
+        ("older.py", "newer.py", ":!newer.py"),
+        ("older.py", ":(exclude)newer.py"),
+        ("uncommitted.py", ":/"),
+        (str(repo / "older.py"),),
+        ("older.py\0evil",),
+        (":(exclude).harness-store", ":(exclude).harness-store/**"),
+    ):
+        with pytest.raises(workspace.WorkspaceError, match="EXISTING_VERIFICATION_PATH_INVALID"):
+            workspace.introducing_commit("HEAD", bad_paths, repo)
+        with pytest.raises(workspace.WorkspaceError, match="EXISTING_VERIFICATION_PATH_INVALID"):
+            workspace.name_only_diff("HEAD", bad_paths, repo)

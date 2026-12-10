@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from jsonschema import ValidationError
 
 from harness import source_access, workspace
 from harness.architecture import (
@@ -17,9 +18,7 @@ from harness.architecture import (
 )
 from harness.architecture_store import load_architecture
 from harness.blockers import RECOVERY_POLICY, GateBlocker
-from harness.schema_resources import read_schema
-
-from jsonschema import ValidationError, validate
+from harness.schema_resources import validate_resource
 
 
 class ArchitectureGateError(ValueError):
@@ -69,7 +68,7 @@ def _load_seal(harness_dir: Path) -> dict | None:
         return None
     try:
         document = yaml.safe_load(source_access.read_text(path))
-        validate(document, read_schema("alignment-freeze.schema.json"))
+        validate_resource("alignment-freeze.schema.json", document)
     except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:
         raise ArchitectureGateError("ALIGNMENT_FREEZE_INVALID") from exc
     return document

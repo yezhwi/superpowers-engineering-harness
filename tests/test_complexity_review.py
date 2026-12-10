@@ -4,9 +4,8 @@ import json
 import sys
 from pathlib import Path
 
-import yaml
-
 import pytest
+import yaml
 from jsonschema import ValidationError
 
 REPO = Path(__file__).resolve().parent.parent
@@ -156,3 +155,30 @@ def test_complexity_finding_requires_concrete_evidence():
     del unsupported["evidence"]
     with pytest.raises(ValidationError):
         validate_complexity_finding(unsupported)
+
+
+def test_complexity_validators_observe_schema_resources_under_source_scope(tmp_path):
+    from harness import complexity, schema_resources
+    from harness.source_access import source_scope
+
+    expected = schema_resources.schema_versions()
+    doc = {
+        "version": 1,
+        "task": "TASK-121",
+        "checks": {
+            "existence": {"checked": True, "result": "required"},
+            "reuse": {"checked": True, "result": "found", "candidate": "existing"},
+            "stdlib": {"checked": False, "result": "skipped"},
+            "native": {"checked": False, "result": "skipped"},
+            "existing_dependency": {"checked": False, "result": "skipped"},
+            "minimum_local_implementation": {"checked": False, "result": "skipped"},
+        },
+        "decision": {"approach": "reuse", "rationale": "reuse existing helper"},
+    }
+    with source_scope(tmp_path, allowed=[]) as observed:
+        complexity.validate_minimal_decision(doc)
+        complexity.validate_complexity_finding(finding())
+    assert observed.resource_snapshot() == {
+        "minimal-implementation.schema.json": expected["minimal-implementation.schema.json"],
+        "complexity-finding.schema.json": expected["complexity-finding.schema.json"],
+    }

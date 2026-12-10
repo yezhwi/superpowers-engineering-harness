@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access, transaction
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 
 class AlignmentError(ValueError):
@@ -31,7 +31,7 @@ class ArchitectureFreezeFacts:
 
 def _validate(document: dict) -> None:
     try:
-        validate(document, read_schema("alignment.schema.json"))
+        validate_resource("alignment.schema.json", document)
     except ValidationError as exc:
         raise AlignmentError("ALIGNMENT_INVALID") from exc
 
@@ -185,14 +185,14 @@ def sealed_freeze_drift(
                 document, decisions=decisions, boundary_refs=boundary_refs,
                 architecture_mode='off', architecture_fingerprint=None, declared_modules=(), test_scope=scope,
             )
-            validate(bootstrap, read_schema("alignment-freeze.schema.json"))
+            validate_resource("alignment-freeze.schema.json", bootstrap)
         except (ValidationError, ValueError) as exc:
             raise AlignmentError("ALIGNMENT_FREEZE_INVALID") from exc
         transaction.atomic_write(path, yaml.safe_dump(bootstrap, sort_keys=False).encode())
         return []
     try:
         actual = yaml.safe_load(source_access.read_text(path))
-        validate(actual, read_schema("alignment-freeze.schema.json"))
+        validate_resource("alignment-freeze.schema.json", actual)
     except (OSError, yaml.YAMLError, ValidationError) as exc:
         raise AlignmentError("ALIGNMENT_FREEZE_INVALID") from exc
     if any(

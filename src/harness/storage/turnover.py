@@ -2,21 +2,21 @@
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
 import hashlib
 import os
-from pathlib import Path
 import stat
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from jsonschema import validate
 
 from harness import source_access, workspace
 from harness._scope_replay import _genesis_artifacts, encode, load_scope
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 from harness.task_identity import require_available
 from harness.templates import templates_dir
+
 from .archive import load_history
 from .journal import DirectoryOperation, _resources, prepare_turnover
 from .layout import CAPABILITY, StorageError, admit_storage
@@ -150,7 +150,7 @@ def render_candidate_binding(document, state, action):
               'generation_id': plan['candidate_generation_id'], 'root_identity': node['identity'],
               'store_identity': document['store_identity'], 'capabilities': [CAPABILITY],
               'operation_id': plan['operation_id'], 'task_id': plan['turnover']['task_id']}
-    validate(result, read_schema('storage-layout.schema.json'))
+    validate_resource('storage-layout.schema.json', result)
     return _encoded(result)
 
 
@@ -279,8 +279,8 @@ def _require_templates(plan):
 def _validate_installed(root, plan):
     task = yaml.safe_load(_file(root / 'current-task.yaml', root.parent).content)
     binding = yaml.safe_load(_file(root / 'storage-binding.yaml', root.parent).content)
-    validate(task, read_schema('task.schema.json'))
-    validate(binding, read_schema('storage-layout.schema.json'))
+    validate_resource('task.schema.json', task)
+    validate_resource('storage-layout.schema.json', binding)
     if (task['task']['id'] != plan['turnover']['task_id'] or task['state'] != 'CREATED'
             or binding['generation_id'] != plan['candidate_generation_id']
             or binding['operation_id'] != plan['operation_id'] or binding['task_id'] != task['task']['id']

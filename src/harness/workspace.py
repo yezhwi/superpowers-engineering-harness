@@ -113,17 +113,23 @@ def _product_layout(repo_root):
     return layout
 
 
-def _product_excludes(repo_root):
-    layout = _product_layout(repo_root)
+def _excludes_for_layout(layout) -> tuple[str, ...]:
     return _PRODUCT_EXCLUDE + (_STORE_EXCLUDE if layout.mode == "bound" else ())
+
+
+def _product_excludes(repo_root):
+    return _excludes_for_layout(_product_layout(repo_root))
 
 
 def _architecture_pathspec(repo_root):
     return ("--", ".", *_product_excludes(repo_root))
 
 
-def _untracked_paths(repo_root: Path) -> set[str]:
-    bound = _STORE_EXCLUDE[0] in _product_excludes(repo_root)
+def _untracked_paths(
+    repo_root: Path, *, excludes: tuple[str, ...] | None = None
+) -> set[str]:
+    active_excludes = _product_excludes(repo_root) if excludes is None else excludes
+    bound = _STORE_EXCLUDE[0] in active_excludes
     paths = set()
     for name in (
         _run(repo_root, "ls-files", "--others", "--exclude-standard", "-z")
@@ -144,16 +150,21 @@ def _untracked_paths(repo_root: Path) -> set[str]:
     return paths
 
 
-def _working_paths(repo_root: Path) -> set[str]:
+def _working_paths(
+    repo_root: Path,
+    *,
+    excludes: tuple[str, ...],
+    untracked: set[str],
+) -> set[str]:
     paths = set()
     for args in (
-        ("diff", "--name-only", "-z", "HEAD", "--", ".", *_product_excludes(repo_root)),
-        ("diff", "--cached", "--name-only", "-z", "HEAD", "--", ".", *_product_excludes(repo_root)),
+        ("diff", "--name-only", "-z", "HEAD", "--", ".", *excludes),
+        ("diff", "--cached", "--name-only", "-z", "HEAD", "--", ".", *excludes),
     ):
         paths.update(
             name for name in _run(repo_root, *args).decode().split("\0") if name
         )
-    return paths | _untracked_paths(repo_root)
+    return paths | untracked
 
 
 MAX_UNTRACKED_FILE_BYTES = 64 * 1024 * 1024
@@ -189,26 +200,45 @@ def _untracked_digest(path: Path, root: Path) -> bytes:
         raise WorkspaceError("WORKSPACE_UNTRACKED_FILE_UNSAFE") from exc
 
 
-def _fingerprint(repo_root: Path, *, head: str | None = None) -> str:
+def _fingerprint(
+    repo_root: Path,
+    *,
+    head: str,
+    excludes: tuple[str, ...],
+    untracked: set[str],
+) -> str:
     """Product workspace fingerprint; control-plane files are excluded."""
-    reference = head or "HEAD"
     parts = [
-        (head + "\n").encode() if head is not None else _run(repo_root, "rev-parse", "HEAD"),
-        _run(repo_root, "diff", "--binary", reference, "--", ".", *_product_excludes(repo_root)),
+        (head + "\n").encode(),
+        _run(repo_root, "diff", "--binary", head, "--", ".", *excludes),
         _run(
             repo_root,
             "diff",
             "--cached",
             "--binary",
-            reference,
+            head,
             "--",
             ".",
-            *_product_excludes(repo_root),
+            *excludes,
         ),
     ]
-    for name in sorted(_untracked_paths(repo_root)):
+    for name in sorted(untracked):
         parts.extend([name.encode(), _untracked_digest(repo_root / name, repo_root)])
     return "sha256:" + hashlib.sha256(b"\0".join(parts)).hexdigest()
+
+
+def _require_verification_paths(paths: tuple[str, ...]) -> None:
+    for path in paths:
+        if (
+            not isinstance(path, str)
+            or not path
+            or "\0" in path
+            or path.startswith(("-", ":", "/"))
+            or "\\" in path
+            or Path(path).is_absolute()
+            or any(part in {"", ".", ".."} for part in path.split("/"))
+        ):
+            raise WorkspaceError("EXISTING_VERIFICATION_PATH_INVALID")
 
 
 def verify_git_ref(reference: str, repo_root: Path | None = None) -> str:
@@ -224,8 +254,7 @@ def name_only_diff(
     """Working tree vs reference, limited to declared target paths."""
     if not paths:
         return ()
-    if any(not path or path.startswith("-") or ".." in path.split("/") for path in paths):
-        raise WorkspaceError("EXISTING_VERIFICATION_PATH_INVALID")
+    _require_verification_paths(paths)
     verify_git_ref(reference, repo_root)
     names = (
         _run(_root(repo_root), "diff", "--name-only", "-z", reference, "--", *paths)
@@ -240,22 +269,26 @@ def introducing_commit(
 ) -> dict[str, str] | None:
     """Last commit on reference that touched any target path."""
     verify_git_ref(reference, repo_root)
-    root = _root(repo_root)
-    for path in paths:
-        if not path or path.startswith("-") or ".." in path.split("/"):
-            raise WorkspaceError("EXISTING_VERIFICATION_PATH_INVALID")
-        result = run_git_query(
-            root,
-            ("log", "-1", "--format=%H%x09%an%x09%aI", reference, "--", path),
+    if not paths:
+        return None
+    _require_verification_paths(paths)
+    line = (
+        _run(
+            _root(repo_root),
+            "log",
+            "-1",
+            "--format=%H%x09%an%x09%aI",
+            reference,
+            "--",
+            *paths,
         )
-        if result.returncode:
-            raise WorkspaceError(result.stderr.decode().strip())
-        line = result.stdout.decode().strip()
-        if not line:
-            continue
-        commit, author, stamped = line.split("\t", 2)
-        return {"commit": commit, "author": author, "time": stamped}
-    return None
+        .decode()
+        .strip()
+    )
+    if not line:
+        return None
+    commit, author, stamped = line.split("\t", 2)
+    return {"commit": commit, "author": author, "time": stamped}
 
 
 def changed_paths_since(
@@ -490,10 +523,16 @@ def snapshot(repo_root: Path | None = None) -> WorkspaceSnapshot:
     with telemetry_lock(root / ".harness"):
         head = git_head(root)
         layout = _product_layout(root)
+        excludes = _excludes_for_layout(layout)
+        untracked = _untracked_paths(root, excludes=excludes)
         result = WorkspaceSnapshot(
             head=head,
-            fingerprint=_fingerprint(root, head=head),
-            changed_paths=tuple(sorted(_working_paths(root))),
+            fingerprint=_fingerprint(
+                root, head=head, excludes=excludes, untracked=untracked
+            ),
+            changed_paths=tuple(
+                sorted(_working_paths(root, excludes=excludes, untracked=untracked))
+            ),
         )
         if git_head(root) != head:
             raise WorkspaceError("WORKSPACE_HEAD_CHANGED")

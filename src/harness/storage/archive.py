@@ -1,20 +1,21 @@
 """Origin-qualified stable history. Index is authority, never a rebuild cache."""
 import base64
-from copy import deepcopy
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass
 import hashlib
 import io
 import json
-from pathlib import Path
 import re
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 from harness.transaction_recovery import _locked
+
 from .layout import StorageError, _directory_identity, require_layout_admission
 
 _LIMIT = 16 * 1024 * 1024
@@ -27,7 +28,7 @@ def _document(path, repo, selection=None):
         snapshot, _ = source_access.read_history_selection_beneath(path, repo, selector=selection)
     value = yaml.safe_load(snapshot.content)
     try:
-        validate(value, read_schema("storage-history.schema.json"))
+        validate_resource("storage-history.schema.json", value)
     except (ValidationError, TypeError, ValueError) as error:
         raise StorageError("STORE_IDENTITY_CHANGED") from error
     return value
@@ -48,7 +49,7 @@ def load_history(harness_root, *, selection=None):
 
 
 def _validate_index(value):
-    validate(value, read_schema("storage-history.schema.json"))
+    validate_resource("storage-history.schema.json", value)
     if value["kind"] != "storage_history":
         raise StorageError("STORE_IDENTITY_CHANGED")
     reserved = set(value["reserved_task_ids"])
@@ -276,7 +277,7 @@ def _archive_descriptor(repo, record):
         "identity": [snapshot.device, snapshot.inode], "kind": "file"})
     descriptor = yaml.safe_load(snapshot.content)
     try:
-        validate(descriptor, read_schema("storage-history.schema.json"))
+        validate_resource("storage-history.schema.json", descriptor)
     except (ValidationError, ValueError, TypeError) as error:
         raise StorageError("STORE_IDENTITY_CHANGED") from error
     if (descriptor["kind"] != "storage_archive" or descriptor["archive_id"] != record["archive_id"]
@@ -360,7 +361,7 @@ def render_archive_descriptor(action, objects, operation_id):
                   "task_id": blueprint["task_id"], "origin": blueprint["origin"],
                   "object_identity": owned["identity"], "source_snapshot": blueprint["source_snapshot"],
                   "parents": parents, "members": members}
-    validate(descriptor, read_schema("storage-history.schema.json"))
+    validate_resource("storage-history.schema.json", descriptor)
     return _encoded(descriptor)
 
 
@@ -442,7 +443,7 @@ def validate_history_overlay_payload(raw, repo, blueprint):
 
 def validate_reservation(raw, action, plan):
     value = json.loads(raw)
-    validate(value, read_schema("storage-history.schema.json"))
+    validate_resource("storage-history.schema.json", value)
     if (value["kind"] != "storage_reservation" or value["operation_id"] != plan["operation_id"]
             or value["workspace_id"] != plan["workspace_id"] or value["store_id"] != plan["store_id"]
             or action["target"] != f'.harness-store/history/reservations/{plan["operation_id"]}.json'):
@@ -452,6 +453,7 @@ def validate_reservation(raw, action, plan):
 def find_receipted_snapshot(session, source_snapshot):
     """Reuse only exact origin/object/member bytes with original commit proof."""
     from contextlib import ExitStack
+
     from .journal import DirectoryOperation
 
     if not isinstance(source_snapshot, dict) or set(source_snapshot) != {
@@ -497,8 +499,9 @@ def find_receipted_snapshot(session, source_snapshot):
 
 def resolve_relocated_object(session, operation_id, logical_path, origin):
     """Exact M2 object location, not a capability to read nested fixture paths."""
-    from .journal import DirectoryOperation, _parent, _relative, _resources
     import os
+
+    from .journal import DirectoryOperation, _parent, _relative, _resources
 
     _locked(session.harness_root)
     if not isinstance(origin, ReferenceOrigin):

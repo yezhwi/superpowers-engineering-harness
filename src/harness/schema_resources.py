@@ -118,8 +118,13 @@ def validate_resource(
     _compiled_validator(content, definition, property_name).validate(document)
 
 
+@lru_cache(maxsize=128)
+def _sha256_digest(content: bytes) -> str:
+    return "sha256:" + hashlib.sha256(content).hexdigest()
+
+
 def schema_versions(*, exclude: frozenset[str] = frozenset()) -> dict[str, str]:
     return {
-        name: "sha256:" + hashlib.sha256(_resource_bytes(name)).hexdigest()
+        name: _sha256_digest(_resource_bytes(name))
         for name in sorted(set(SCHEMA_NAMES) - exclude)
     }

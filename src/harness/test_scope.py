@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from ._scope_replay import (
     TestScopeError,
@@ -25,14 +25,14 @@ from .evidence_plan import (
     inspect_declared_test,
     test_references,
 )
-from .schema_resources import read_schema
+from .schema_resources import validate_resource
 
 __all__ = ['add_required_test', 'apply_reconciliation', 'assess_test_scope_retirements', 'bind_scope_identity', 'migrate_test_scope', 'new_scope_artifacts', 'plan_reconciliation']
 
 
 def validate_proposal(proposal: dict):
     try:
-        validate(proposal, read_schema('impact-reconcile.schema.json'))
+        validate_resource('impact-reconcile.schema.json', proposal)
     except ValidationError as exc:
         raise ContextBuildError('CONTEXT_SCHEMA_INVALID', 'invalid impact reconciliation proposal') from exc
 
