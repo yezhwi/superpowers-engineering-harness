@@ -1,7 +1,7 @@
 """Canonical Harness artifact path validation."""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 
 def evidence_receipt_order(reference: str | Path) -> int:

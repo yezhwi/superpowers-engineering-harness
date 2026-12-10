@@ -1,6 +1,5 @@
 """M2: harness init core (guide sections 8-12, 25-26)."""
 
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -190,11 +189,6 @@ def test_completes_partially_initialized_harness(repo):
 
 
 def test_fails_if_template_missing(repo, monkeypatch):
-    def broken_dir():
-        d = REPO / "templates"
-        monkeypatch.delattr  # noqa: F841
-        return d
-
     import harness.templates as tmod
 
     fake = REPO / "templates-does-not-exist"

@@ -477,7 +477,7 @@ class Operation:
 def prepare(root: Path, members: tuple[Member, ...]) -> Operation:
     root = root.absolute()
     _locked(root)
-    from .storage.layout import require_layout_admission, require_custom_root_admission
+    from .storage.layout import require_custom_root_admission, require_layout_admission
     from .transaction_recovery import _pending_paths
 
     require_custom_root_admission(root)

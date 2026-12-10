@@ -161,3 +161,37 @@ def test_python_npm_and_changelog_versions_match():
 
     assert npm_version == python_version
     assert re.search(rf"^## {re.escape(python_version)}$", changelog, re.MULTILINE)
+
+
+def test_pyproject_declares_pytest_and_ruff_baseline_and_src_is_lint_clean():
+    config = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    pytest_opts = config.get("tool", {}).get("pytest", {}).get("ini_options", {})
+    assert pytest_opts.get("pythonpath") == ["src", "tests"]
+    assert pytest_opts.get("testpaths") == ["tests"]
+    dev_deps = config["project"]["optional-dependencies"]["dev"]
+    assert any(dep.startswith("pytest") for dep in dev_deps)
+    assert any(dep.startswith("ruff") for dep in dev_deps)
+    ruff_lint = config.get("tool", {}).get("ruff", {}).get("lint", {})
+    assert {"E9", "F", "I", "W"} <= set(ruff_lint.get("select", []))
+
+    lint = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--select", "E9,F,I,W", "src"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert lint.returncode == 0, lint.stdout + lint.stderr
+
+
+def test_root_skill_parity_and_no_stray_leading_space_or_empty_legacy_dirs():
+    assert (REPO / "SKILL.md").read_bytes() == (
+        REPO / "skills" / "engineering-harness" / "SKILL.md"
+    ).read_bytes()
+    stray = [
+        entry.name
+        for entry in REPO.iterdir()
+        if entry.name.startswith(" ")
+        or (entry.name in {"schemas", "templates"} and entry.is_dir() and not any(entry.iterdir()))
+    ]
+    assert stray == []

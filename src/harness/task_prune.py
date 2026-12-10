@@ -387,13 +387,18 @@ def _plan(harness_dir: Path) -> dict[str, Any]:
 
 def _bound_preview(harness_dir: Path) -> dict[str, Any]:
     """Canonical object report only. No store deletion policy exists in v1."""
+    from jsonschema import ValidationError
+
     from .storage.archive import _archive_descriptor, _read_member, load_history
     from .storage.layout import StorageError
-    from jsonschema import ValidationError
 
     repo = harness_dir.absolute().parent
     index = load_history(harness_dir)
-    from .storage.archive import ReferenceOrigin, impact_archive_declarations, resolve_archive
+    from .storage.archive import (
+        ReferenceOrigin,
+        impact_archive_declarations,
+        resolve_archive,
+    )
     from .storage.layout import StorageSession, require_layout_admission
     session = StorageSession(repo, harness_dir.absolute(), require_layout_admission(harness_dir))
     references, reference_errors = {}, []

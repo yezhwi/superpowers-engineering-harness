@@ -75,3 +75,35 @@ def test_explain_unknown_code_returns_invalid_usage():
 
     assert result.returncode == 2
     assert "UNKNOWN_REMEDIATION_CODE" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("code", "expected_command"),
+    [
+        ("TASK_CLASSIFICATION_REQUIRED", "harness task classify"),
+        ("PROFILE_ENTRY_STATE_REQUIRED", "harness transition"),
+        ("MINIMAL_IMPLEMENTATION_REQUIRED", "harness check minimal --file"),
+        ("REALIGN_REASON_REQUIRED", "harness transition SPECIFYING --reason"),
+        ("RISK_ESCALATION_REQUIRED", "harness task escalate"),
+        ("CONTRACT_ADMISSION_BLOCKED", "harness check admission"),
+        ("IMPACT_ANALYSIS_REQUIRED", "harness impact add-test"),
+        ("COMPLEXITY_REVIEW_REQUIRED", "harness review complexity --file"),
+    ],
+)
+def test_explain_transition_refusal_codes_give_exact_commands_without_state_access(
+    tmp_path, code, expected_command
+):
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "harness.cli", "explain", code],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"Code: {code}" in result.stdout
+    assert "Why:" in result.stdout
+    assert f"Run: {expected_command}" in result.stdout
+    assert "harness resume" not in result.stdout
+    assert list(tmp_path.iterdir()) == []

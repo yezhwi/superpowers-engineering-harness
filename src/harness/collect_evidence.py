@@ -689,8 +689,15 @@ def _tail(text: str | bytes | None) -> str:
 
 
 def _container_execution(command_text, path_map, before, after, spawn):
-    from .container_pytest import Attempt, ContainerRefusal, parse_maps, payload_command, run_report
     import uuid
+
+    from .container_pytest import (
+        Attempt,
+        ContainerRefusal,
+        parse_maps,
+        payload_command,
+        run_report,
+    )
 
     try:
         payload, target, _cwd = payload_command(command_text)

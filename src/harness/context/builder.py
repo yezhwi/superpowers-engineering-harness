@@ -4,7 +4,6 @@ from copy import deepcopy
 
 from harness import impact as impact_domain
 from harness.architecture import architecture_context_summary
-
 from harness.blockers import blocker_document
 from harness.plan_reconciliation import plan_context_summary
 from harness.quality_gate import OPEN_FINDING_STATUSES

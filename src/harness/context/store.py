@@ -7,9 +7,9 @@ from uuid import uuid4
 import yaml
 
 from harness import decision, source_access, transaction
-from harness.workspace import snapshot as product_snapshot
 from harness.telemetry_lock import telemetry_lock
 from harness.transaction_recovery import require_no_pending_publications
+from harness.workspace import snapshot as product_snapshot
 
 from .evidence import context_evidence
 from .freshness import capture, digest, require_fresh

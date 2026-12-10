@@ -3,10 +3,9 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
-
-from harness import impact as impact_domain
 from typing import Protocol
 
+from harness import impact as impact_domain
 from harness.quality_gate import OPEN_FINDING_STATUSES
 
 from .builder import cross_task_decision_ids

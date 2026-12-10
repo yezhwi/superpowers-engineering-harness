@@ -45,6 +45,46 @@ _EXACT = {
         "Related test evidence needs an explicit covered test selector.",
         "Run: harness evidence run --type unit_test --scope related --covered-test path/to/test.py::test_name --command '<test command>'",
     ),
+    "TASK_CLASSIFICATION_REQUIRED": Remediation(
+        "TASK_CLASSIFICATION_REQUIRED",
+        "A CREATED task must record a seven-dimension risk classification before advancing.",
+        "Run: harness task classify --level Q1|Q2|Q3 --scope <low|high> --contract <none|low|high> --data <none|low|high> --authorization <none|low|high> --security <none|low|high> --concurrency <none|low|high> --deployment <none|low|high>",
+    ),
+    "PROFILE_ENTRY_STATE_REQUIRED": Remediation(
+        "PROFILE_ENTRY_STATE_REQUIRED",
+        "CLASSIFIED tasks enter IMPLEMENTING under FAST (Q1) or SPECIFYING under STANDARD/STRICT (Q2/Q3).",
+        "Run: harness transition IMPLEMENTING (for Q1/FAST) or harness transition SPECIFYING (for Q2/Q3)",
+    ),
+    "MINIMAL_IMPLEMENTATION_REQUIRED": Remediation(
+        "MINIMAL_IMPLEMENTATION_REQUIRED",
+        "PLANNED tasks must record a schema-valid Minimal Implementation Decision Ladder check before IMPLEMENTING.",
+        "Run: harness check minimal --file <path/to/minimal-decision.yaml>",
+    ),
+    "REALIGN_REASON_REQUIRED": Remediation(
+        "REALIGN_REASON_REQUIRED",
+        "Returning from IMPLEMENTING to SPECIFYING requires an explicit realignment reason code.",
+        "Run: harness transition SPECIFYING --reason CONTRACT_CHANGED|SCOPE_DRIFT|NEW_REQUIRED_DECISION",
+    ),
+    "RISK_ESCALATION_REQUIRED": Remediation(
+        "RISK_ESCALATION_REQUIRED",
+        "Current changes or realignment exceed the active risk level and require monotonic risk escalation.",
+        "Run: harness task escalate --level Q2|Q3 --reason '<escalation reason>'",
+    ),
+    "CONTRACT_ADMISSION_BLOCKED": Remediation(
+        "CONTRACT_ADMISSION_BLOCKED",
+        "SPECIFYING -> PLANNED requires complete alignment, frozen seal, and non-empty automated test bindings.",
+        "Run: harness check admission",
+    ),
+    "IMPACT_ANALYSIS_REQUIRED": Remediation(
+        "IMPACT_ANALYSIS_REQUIRED",
+        "STANDARD/STRICT verification entry requires at least one declared related test in impact.required_tests.",
+        "Run: harness impact add-test <tests/test_target.py>",
+    ),
+    "COMPLEXITY_REVIEW_REQUIRED": Remediation(
+        "COMPLEXITY_REVIEW_REQUIRED",
+        "STANDARD/STRICT transition VERIFYING -> REVIEWING requires fresh complexity-review evidence.",
+        "Run: harness review complexity --file <path/to/complexity-review.yaml>",
+    ),
 }
 
 

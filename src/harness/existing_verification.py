@@ -79,6 +79,7 @@ def green_unit_test_evidence(
 
 def require_green_evidence(harness_dir: Path) -> None:
     from harness import source_access
+
     from .quality_gate import fast_verification_policy
 
     current = snapshot()

@@ -56,6 +56,7 @@ def telemetry_lock(harness_dir: Path):
                 msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
         else:
             import fcntl
+
             from .context.telemetry import phase
 
             with phase('lock_wait'):

@@ -1,6 +1,6 @@
 """Stable Harness storage; no implicit activation or cleanup."""
-from .layout import LayoutInspection, StorageError, admit_storage, inspect_layout
 from .archive import ArchiveHandle, ReferenceOrigin, resolve_archive
+from .layout import LayoutInspection, StorageError, admit_storage, inspect_layout
 from .migration import StorageRequest, apply_operation, plan_operation
 
 
