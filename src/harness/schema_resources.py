@@ -46,7 +46,7 @@ SCHEMA_NAMES = (
 
 def _resource_bytes(name: str) -> bytes:
     from harness import source_access
-    from harness.context.model import ContextBuildError
+    from harness.errors import ContextBuildError
 
     if name not in SCHEMA_NAMES:
         source_access.reject_resource()

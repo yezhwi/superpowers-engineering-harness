@@ -132,11 +132,11 @@ def _storage_output(value):
 
 def _storage_partial_report(plan, error):
     """Report only a matching durable descriptor; never recover or guess ownership."""
-    from .storage.journal import DirectoryOperation, _resources
+    from .storage.journal import DirectoryOperation, managed_resources
     from .storage.migration import _require_plan
     try:
         _require_plan(plan)
-        with _resources() as resources:
+        with managed_resources() as resources:
             _, path, _, document, _, state, frames = DirectoryOperation(Path.cwd(), plan['operation_id'])._load(resources)
             if document['plan'] != plan:
                 return

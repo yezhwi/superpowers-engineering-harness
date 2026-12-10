@@ -7,7 +7,6 @@ All displaced/aborted objects remain; no unlink or copy fallback exists here.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import os
 import re
@@ -19,16 +18,20 @@ from pathlib import Path
 
 from jsonschema import ValidationError
 
+from harness import publication_core as core
 from harness import publication_fs as fs
-from harness.publication_journal import _write_new
+from harness.publication_journal import write_exclusive_json
 from harness.schema_resources import validate_resource
 from harness.telemetry_lock import telemetry_lock
-from harness.transaction_recovery import _locked, _pending_paths
+from harness.transaction_recovery import (
+    pending_publication_paths,
+    require_publication_lock,
+)
 
 from .layout import StorageError, require_layout_admission
 
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_DIR = core.DIR_OPEN_FLAGS
+_READ = core.REG_READ_FLAGS
 _LIMIT = 4 * 1024 * 1024
 
 
@@ -37,15 +40,15 @@ def _blocked():
 
 
 def _encoded(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return core.canonical_json_bytes(value)
 
 
 def _digest(value):
-    return hashlib.sha256(value).hexdigest()
+    return core.sha256_hex(value)
 
 
 def _id(info):
-    return [info.st_dev, info.st_ino]
+    return core.stat_identity(info)
 
 
 def _validate(document):
@@ -62,6 +65,10 @@ def _relative(value):
     if path.is_absolute() or ".." in path.parts or path.as_posix() != value:
         raise _blocked()
     return path
+
+
+def validate_relative_path(value):
+    return _relative(value)
 
 
 @contextmanager
@@ -84,6 +91,10 @@ def _resources():
             stack.close()
         except OSError as error:
             raise StorageError("STORE_CLEANUP_PARTIAL") from error
+
+
+def managed_resources():
+    return _resources()
 
 
 def _fd(stack, value):
@@ -383,9 +394,9 @@ def _check_plan(repo, plan, authority):
 
 def _prepare(root, plan, authority):
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     _check_plan(root.parent, plan, authority)
-    if _pending_paths(root):
+    if pending_publication_paths(root):
         raise StorageError("STORE_RECOVERY_REQUIRED")
     layout = require_layout_admission(root)
     activation = plan["operation"] == "ACTIVATE"
@@ -492,7 +503,7 @@ def _prepare(root, plan, authority):
         if len(_encoded(document)) > _LIMIT:
             raise StorageError('STORE_PLAN_STALE')
         active_name = ('storage-activation-' if activation else '') + plan['operation_id'] + '.json'
-        _write_new(active_fd, active_name, document)
+        write_exclusive_json(active_fd, active_name, document)
     return DirectoryOperation(root.parent, plan["operation_id"])
 
 
@@ -515,7 +526,7 @@ class DirectoryOperation:
     operation_id: str
 
     def _load(self, stack):
-        _locked(self.repo_root / ".harness")
+        require_publication_lock(self.repo_root / ".harness")
         if not re.fullmatch("[0-9a-f]{32}", self.operation_id):
             raise _blocked()
         root = _fd(stack, fs.open_directory(self.repo_root))
@@ -557,7 +568,7 @@ class DirectoryOperation:
         elif path.name != "descriptor.json":
             raise _blocked()
         # Nonactivation can never coexist with a current ordinary transaction.
-        if not activation and _pending_paths(self.repo_root / ".harness"):
+        if not activation and pending_publication_paths(self.repo_root / ".harness"):
             raise StorageError("STORE_RECOVERY_REQUIRED")
         original = _relative(document["frames_path"])
         retired = Path(".harness-store/receipts") / ("storage-" + self.operation_id)
@@ -601,7 +612,7 @@ class DirectoryOperation:
         _validate(frame)
         # Replay validates legal transition before publishing immutable new frame.
         _transition(document, state, frame)
-        _write_new(frames_fd, f"{state.sequence:08}.json", frame)
+        write_exclusive_json(frames_fd, f"{state.sequence:08}.json", frame)
 
     def advance(self, action):
         with _resources() as stack:

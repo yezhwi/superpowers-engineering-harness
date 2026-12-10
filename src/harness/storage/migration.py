@@ -120,7 +120,7 @@ def _inventory_tree(repo, request, relative):
 
 def _m2_selections(request, operation_id):
     from .archive import validate_origin
-    from .journal import _relative
+    from .journal import validate_relative_path
 
     if not isinstance(request.sources, tuple) or not 0 < len(request.sources) <= 64:
         raise StorageError('STORE_UNSAFE_NODE')
@@ -130,8 +130,8 @@ def _m2_selections(request, operation_id):
         if (not isinstance(item, dict) or not required <= set(item) or set(item) - required - {'alias'}
                 or item['role'] not in {'retained_root', 'history', 'experiment'}):
             raise StorageError('STORE_UNSAFE_NODE')
-        path = _relative(item['source'])
-        logical = _relative(item['logical_path'])
+        path = validate_relative_path(item['source'])
+        logical = validate_relative_path(item['logical_path'])
         if (len(path.parts) < 3 or path.parts[:2] not in {
                 ('.harness', '.publication-retained'), ('.harness', '.staging'),
                 ('.harness', 'history'), ('.harness', 'experiments')}
@@ -141,7 +141,7 @@ def _m2_selections(request, operation_id):
         validate_origin(item['origin'])
         alias = item.get('alias')
         if isinstance(alias, str):
-            _relative(alias)
+            validate_relative_path(alias)
         if ((item['role'] == 'history' and (not isinstance(alias, str) or not alias or '/' in alias or '\\' in alias))
                 or (item['role'] != 'history' and alias is not None)):
             raise StorageError('STORE_REFERENCE_AMBIGUOUS')
@@ -265,9 +265,9 @@ def reader_identity():
     modules = {}
     for name in ('storage/__init__.py', 'storage/layout.py', 'storage/journal.py', 'storage/archive.py',
                  'storage/migration.py', 'storage/turnover.py', 'storage/experiments.py', '_scope_replay.py', 'controlplane.py',
-                 'init.py', 'templates.py', 'source_access.py', 'publication_fs.py', 'transaction_recovery.py',
-                 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'decision.py', 'schema_resources.py',
-                 'workspace.py', 'git_query.py', 'cli.py', 'context/source.py', 'context/read_scope.py',
+                 'errors.py', 'init.py', 'templates.py', 'source_access.py', 'publication_core.py', 'publication_fs.py',
+                 'transaction_recovery.py', 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'decision.py',
+                 'schema_resources.py', 'workspace.py', 'git_query.py', 'cli.py', 'context/source.py', 'context/read_scope.py',
                  'context/freshness.py', 'context/integrity.py', 'tool_identity.py', 'preflight.py',
                  'telemetry_lock.py', 'repository.py', 'publication_journal.py'):
         path = package / name
@@ -522,14 +522,14 @@ def _apply_operation(repo_root, plan, decision_id, maintenance):
 
 
 def _existing_receipt(repo, plan, authority):
-    from .journal import DirectoryOperation, _resources
+    from .journal import DirectoryOperation, managed_resources
 
     operation_id = plan['operation_id']
     for base in ('.harness-store/receipts', '.harness/.publication-retained'):
         path = repo / base / ('storage-' + operation_id) / 'descriptor.json'
         if not source_access.is_symlink(path) and not source_access.exists(path):
             continue
-        with _resources() as resources:
+        with managed_resources() as resources:
             _, location, _, document, _, state, frames = DirectoryOperation(repo, operation_id)._load(resources)
             if document['plan'] != plan:
                 raise StorageError('STORE_PLAN_STALE')

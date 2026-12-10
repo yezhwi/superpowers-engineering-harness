@@ -548,12 +548,12 @@ def _storage_operation_snapshot(operation) -> WorkspaceSnapshot:
     active descriptor, complete ACK set and held store inode before excluding
     that owned namespace during final precommit product comparison.
     """
-    from .storage.journal import DirectoryOperation, _parent, _resources
+    from .storage.journal import DirectoryOperation, _parent, managed_resources
 
     if not isinstance(operation, DirectoryOperation):
         raise WorkspaceError('STORE_IDENTITY_CHANGED')
     root = operation.repo_root
-    with _resources() as resources:
+    with managed_resources() as resources:
         repo_fd, _, _, document, _, state, _ = operation._load(resources)
         if (document['plan']['operation'] not in {'ACTIVATE', 'M1', 'M2', 'TURNOVER'} or state.phase != 'APPLYING'
                 or state.intent is not None or len(state.acknowledged) != len(document['plan']['actions'])):

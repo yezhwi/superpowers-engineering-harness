@@ -11,14 +11,14 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-from .publication_fs import _unsupported
+from .publication_fs import unsupported_publication
 
 _HELD = threading.local()
 
 
 def _require_macos() -> None:
     if sys.platform != "darwin":
-        raise _unsupported()
+        raise unsupported_publication()
 
 
 def _owner_key(harness_dir: Path) -> str:

@@ -12,10 +12,10 @@ from jsonschema import ValidationError
 
 from harness import source_access
 from harness.schema_resources import validate_resource
-from harness.transaction_recovery import _locked
+from harness.transaction_recovery import require_publication_lock
 
 from .archive import ReferenceOrigin, resolve_archive, validate_origin
-from .journal import _relative
+from .journal import validate_relative_path
 from .layout import StorageError, admit_storage, require_layout_admission
 
 _DEFAULT_LIMITS = {'max_nodes': 8192, 'max_bytes': 64 * 1024 * 1024, 'max_manifests': 128, 'max_depth': 128}
@@ -31,7 +31,7 @@ def _limits(value):
 
 
 def _path(value, experiment_id):
-    path = _relative(value)
+    path = validate_relative_path(value)
     parent = Path('.harness-store/experiments') / experiment_id
     if path == parent or not path.is_relative_to(parent) or path.name == 'manifest.yaml':
         raise StorageError('STORE_UNSAFE_NODE')
@@ -133,7 +133,7 @@ def _live_references(session):
                 except ValueError:
                     continue
             if path.is_relative_to(Path('.harness-store/experiments')):
-                paths.append(_relative(path.as_posix()))
+                paths.append(validate_relative_path(path.as_posix()))
         return paths, True
     except (OSError, ValueError, TypeError, KeyError, RecursionError, yaml.YAMLError):
         return [], False
@@ -151,7 +151,7 @@ def _base_report(limits):
 
 def classify_candidates(session, manifests: tuple[dict, ...], limits: dict) -> dict:
     """Qualify objects for review, NOT deletion. Grants for migration are irrelevant."""
-    _locked(session.harness_root)
+    require_publication_lock(session.harness_root)
     if require_layout_admission(session.harness_root) != session.layout or session.layout.mode != 'bound':
         raise StorageError('STORE_UNOWNED')
     limits = _limits(limits)
@@ -176,7 +176,7 @@ def classify_candidates(session, manifests: tuple[dict, ...], limits: dict) -> d
                 name = reference['path']
                 if any(mark in name for mark in ('${', '*', '?', '[')):
                     raise StorageError('STORE_REFERENCE_AMBIGUOUS')
-                declared = _relative(name)
+                declared = validate_relative_path(name)
                 if not declared.is_relative_to(Path('.harness-store/experiments') / manifest['experiment_id']):
                     raise StorageError('STORE_REFERENCE_AMBIGUOUS')
             selected = [_path(obj['path'], manifest['experiment_id']) for obj in manifest['objects']]

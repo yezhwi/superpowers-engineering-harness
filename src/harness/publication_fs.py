@@ -24,6 +24,10 @@ def _unsupported(code: int = errno.ENOTSUP) -> PublicationUnsupported:
     return PublicationUnsupported(code, 'PUBLICATION_UNSUPPORTED')
 
 
+def unsupported_publication(code: int = errno.ENOTSUP) -> PublicationUnsupported:
+    return _unsupported(code)
+
+
 def _native():
     # Darwin ABI: apple-oss-distributions/xnu, tag xnu-11417.101.15,
     # bsd/sys/stdio.h: renameatx_np(..., unsigned int); SWAP=2, EXCL=4.
@@ -45,6 +49,10 @@ def _basename(name: str) -> bytes:
             or any(char in name for char in ('/', '\\', '\x00'))):
         raise ValueError('PUBLICATION_NAME_INVALID')
     return os.fsencode(name)
+
+
+def validate_basename(name: str) -> bytes:
+    return _basename(name)
 
 
 def _directory(fd: int) -> None:

@@ -307,7 +307,7 @@ def apply_surface_append(root: Path, item_id: str, surfaces: tuple[str, ...], *,
                                 # Probe failure must not replace the commit error
                                 # or invent a recovery/inspection classification.
                                 with suppress(OSError):
-                                    retirement_pending = publication_journal._identity(
+                                    retirement_pending = publication_journal.child_identity(
                                         operation.fds["active"], outcome.publication_id + ".json") is not None
                 except BaseException:
                     if operation.document["state"] not in {"COMMITTED", "ABORTED"}:
@@ -331,13 +331,13 @@ def apply_surface_append(root: Path, item_id: str, surfaces: tuple[str, ...], *,
 def _recover_surface_append(root: Path, publication_id: str) -> None:
     """Explicit, exact-ID recovery; never recover unrelated pending operations."""
     from .telemetry_lock import telemetry_lock
-    from .transaction_recovery import _pending_paths
+    from .transaction_recovery import pending_publication_paths
     root = Path(root).absolute()
     _require(isinstance(publication_id, str) and re.fullmatch(r"[a-f0-9]{32}", publication_id) is not None,
              "PLAN_SURFACE_RECOVERY_BLOCKED")
     with telemetry_lock(root):
         path = root / ".transactions" / (publication_id + ".json")
-        _require(_pending_paths(root) == [path], "PLAN_SURFACE_RECOVERY_BLOCKED")
+        _require(pending_publication_paths(root) == [path], "PLAN_SURFACE_RECOVERY_BLOCKED")
         document = json.loads(_source(root, path.relative_to(root).as_posix()).content)
         publication_journal._validate(document)
         _require(document["id"] == publication_id and document["root_path"] == str(root)

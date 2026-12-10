@@ -18,7 +18,7 @@ from harness.task_identity import require_available
 from harness.templates import templates_dir
 
 from .archive import load_history
-from .journal import DirectoryOperation, _resources, prepare_turnover
+from .journal import DirectoryOperation, managed_resources, prepare_turnover
 from .layout import CAPABILITY, StorageError, admit_storage
 from .migration import _action, _digest, _encoded, _file, reader_identity
 
@@ -113,7 +113,7 @@ def _policy(session, plan_digest):
     current_id = binding.get('operation_id')
     if not activation_id or not current_id:
         raise StorageError('STORE_READER_UNSUPPORTED')
-    with _resources() as resources:
+    with managed_resources() as resources:
         _, path, _, document, _, state, _ = DirectoryOperation(session.repo_root, activation_id)._load(resources)
         if (path.name != 'descriptor.json' or state.phase != 'COMMITTED' or document['kind'] != 'storage_activation'
                 or document['plan']['store_id'] != header['store_id']
@@ -121,7 +121,7 @@ def _policy(session, plan_digest):
             raise StorageError('STORE_IDENTITY_CHANGED')
         original = document['authority']
         receipt_digest = _digest(document)
-    with _resources() as resources:
+    with managed_resources() as resources:
         _, path, _, current, _, state, _ = DirectoryOperation(session.repo_root, current_id)._load(resources)
         if (path.name != 'descriptor.json' or state.phase != 'COMMITTED'
                 or current['plan']['candidate_generation_id'] != binding['generation_id']

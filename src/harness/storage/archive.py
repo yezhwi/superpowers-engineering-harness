@@ -14,7 +14,7 @@ from jsonschema import ValidationError
 
 from harness import source_access
 from harness.schema_resources import validate_resource
-from harness.transaction_recovery import _locked
+from harness.transaction_recovery import require_publication_lock
 
 from .layout import StorageError, _directory_identity, require_layout_admission
 
@@ -36,7 +36,7 @@ def _document(path, repo, selection=None):
 
 def load_history(harness_root, *, selection=None):
     root = Path(harness_root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     layout = require_layout_admission(root)
     if layout.mode != "bound":
         raise StorageError("STORE_IDENTITY_CHANGED")
@@ -240,7 +240,7 @@ def _logical(reference, origin):
 
 
 def _resolve(session, reference, origin):
-    _locked(session.harness_root)
+    require_publication_lock(session.harness_root)
     if not isinstance(origin, ReferenceOrigin):
         raise StorageError("STORE_REFERENCE_AMBIGUOUS")
     origin_value = asdict(origin)
@@ -501,9 +501,14 @@ def resolve_relocated_object(session, operation_id, logical_path, origin):
     """Exact M2 object location, not a capability to read nested fixture paths."""
     import os
 
-    from .journal import DirectoryOperation, _parent, _relative, _resources
+    from .journal import (
+        DirectoryOperation,
+        _parent,
+        managed_resources,
+        validate_relative_path,
+    )
 
-    _locked(session.harness_root)
+    require_publication_lock(session.harness_root)
     if not isinstance(origin, ReferenceOrigin):
         raise StorageError('STORE_REFERENCE_AMBIGUOUS')
     origin_value = asdict(validate_origin(asdict(origin)))
@@ -518,8 +523,8 @@ def resolve_relocated_object(session, operation_id, logical_path, origin):
             logical_path = original.relative_to(origin.original_workspace_root).as_posix()
         except ValueError as error:
             raise StorageError('STORE_REFERENCE_AMBIGUOUS') from error
-    _relative(logical_path)
-    with _resources() as resources:
+    validate_relative_path(logical_path)
+    with managed_resources() as resources:
         root, path, _, document, _, state, _ = DirectoryOperation(session.repo_root, operation_id)._load(resources)
         plan = document['plan']
         if (path.name != 'descriptor.json' or state.phase != 'COMMITTED' or plan['operation'] != 'M2'
@@ -534,7 +539,7 @@ def resolve_relocated_object(session, operation_id, logical_path, origin):
         expected = state.objects.get(item['target'])
         if expected is None or expected['kind'] != 'directory':
             raise StorageError('STORE_IDENTITY_CHANGED')
-        target = _relative(item['target'])
+        target = validate_relative_path(item['target'])
         parent = _parent(root, target.parent, state.directories)
         try:
             from .journal import _node

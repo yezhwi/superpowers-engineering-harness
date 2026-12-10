@@ -131,10 +131,10 @@ def publish_batch_closure(root, path, finding, references, *, critical_related_a
 
     from . import transaction, workspace
     from .schema_resources import validate_resource
-    from .transaction_recovery import _locked
+    from .transaction_recovery import require_publication_lock
 
     root, path = Path(root).absolute(), Path(path).absolute()
-    _locked(root)
+    require_publication_lock(root)
     try:
         if 'evidence' in finding and 'closure_evidence' in finding:
             _invalid('FINDING_CLOSURE_FORMAT_INVALID')

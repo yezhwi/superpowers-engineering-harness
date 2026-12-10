@@ -5,20 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict
 
-from harness.quality_gate import GateAssessment
-from harness.workspace import WorkspaceSnapshot
+from harness.errors import ContextBuildError as ContextBuildError
 
 if TYPE_CHECKING:
     from harness.architecture_gate import ArchitectureAssessment
-
-
-class ContextBuildError(ValueError):
-    """Stable error category plus source detail; never a fallback Context."""
-
-    def __init__(self, code: str, detail: str, *, drift_codes: tuple[str, ...] | None = None):
-        self.code = code
-        self.drift_codes = drift_codes
-        super().__init__(f"{code}: {detail}")
+    from harness.quality_gate import GateAssessment
+    from harness.workspace import WorkspaceSnapshot
 
 
 @dataclass(frozen=True)

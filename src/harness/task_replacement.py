@@ -196,21 +196,21 @@ def publish_replacement(harness_dir: Path, staged: Path) -> None:
 def _retain_replaced_harness(harness_dir: Path, backup: Path) -> None:
     """Move old tree intact into private retention; never copy/unlink originals."""
     from . import publication_fs as fs
-    from .publication_journal import _open_child
+    from .publication_journal import open_child_directory
 
     fds = []
     failed = False
     try:
         parent = fs.open_directory(harness_dir.parent)
         fds.append(parent)
-        root = _open_child(parent, harness_dir.name)
+        root = open_child_directory(parent, harness_dir.name)
         fds.append(root)
-        retained = _open_child(root, '.publication-retained', create=True)
+        retained = open_child_directory(root, '.publication-retained', create=True)
         fds.append(retained)
         identifier = f'task-replacement-{uuid4().hex}'
         os.mkdir(identifier, mode=0o700, dir_fd=retained)
         fs.sync_directory(retained)
-        slot = _open_child(retained, identifier)
+        slot = open_child_directory(retained, identifier)
         fds.append(slot)
         fs.move_noreplace(parent, backup.name, slot, 'previous')
         fs.sync_directory(slot)

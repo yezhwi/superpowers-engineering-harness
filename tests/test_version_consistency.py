@@ -263,3 +263,317 @@ def test_macos_only_package_metadata_and_zero_cross_platform_runtime_shims():
                 if token in line:
                     leaked.append(f"{path.relative_to(REPO)}:{lineno}: {token}")
     assert leaked == []
+
+
+def test_layer0_foundation_dag_publication_core_and_private_seam_encapsulation():
+    import ast
+
+    src_root = REPO / "src" / "harness"
+    assert (src_root / "errors.py").is_file()
+    assert (src_root / "publication_core.py").is_file()
+
+    from harness.context.dependency_closure import (
+        ADAPTERS,
+        ALLOWED,
+        assert_trusted_closure,
+    )
+    from harness.context.model import ContextBuildError as ModelContextBuildError
+    from harness.errors import ContextBuildError
+
+    assert ContextBuildError is ModelContextBuildError
+    assert "errors" in ALLOWED and "errors" not in ADAPTERS
+    assert "publication_core" in ALLOWED and "publication_core" in ADAPTERS
+    assert_trusted_closure(src_root)
+
+    def _is_positive_type_checking_guard(test_node: ast.AST) -> bool:
+        if isinstance(test_node, ast.Name):
+            return test_node.id == "TYPE_CHECKING"
+        if isinstance(test_node, ast.Attribute):
+            return test_node.attr == "TYPE_CHECKING"
+        return False
+
+    def runtime_harness_imports(
+        file_path: Path, *, source_override: str | None = None
+    ) -> set[str]:
+        source = (
+            file_path.read_text(encoding="utf-8")
+            if source_override is None
+            else source_override
+        )
+        tree = ast.parse(source, filename=str(file_path))
+        pkg_parts = ["harness", *file_path.relative_to(src_root).with_suffix("").parts[:-1]]
+        imports: set[str] = set()
+
+        def _is_harness_submodule(dotted: str) -> bool:
+            if not dotted.startswith("harness."):
+                return False
+            rel = Path(*dotted.removeprefix("harness.").split("."))
+            return (src_root / f"{rel.as_posix()}.py").is_file() or (
+                src_root / rel / "__init__.py"
+            ).is_file()
+
+        def walk_node(node: ast.AST) -> None:
+            if isinstance(node, ast.If):
+                walk_node(node.test)
+                if _is_positive_type_checking_guard(node.test):
+                    for child in node.orelse:
+                        walk_node(child)
+                    return
+                if (
+                    isinstance(node.test, ast.UnaryOp)
+                    and isinstance(node.test.op, ast.Not)
+                    and _is_positive_type_checking_guard(node.test.operand)
+                ):
+                    for child in node.body:
+                        walk_node(child)
+                    return
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "harness" or alias.name.startswith("harness."):
+                        imports.add(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                target: str | None = None
+                if node.level:
+                    base = ".".join(pkg_parts[: len(pkg_parts) - (node.level - 1)])
+                    target = f"{base}.{node.module}" if node.module else base
+                elif node.module and (
+                    node.module == "harness" or node.module.startswith("harness.")
+                ):
+                    target = node.module
+                if target is not None:
+                    imports.add(target)
+                    for alias in node.names:
+                        candidate = f"{target}.{alias.name}"
+                        if alias.name != "*" and _is_harness_submodule(candidate):
+                            imports.add(candidate)
+
+            for child in ast.iter_child_nodes(node):
+                walk_node(child)
+
+        walk_node(tree)
+        return imports
+
+    # Verify AST scanner catches package-level ImportFrom and nested except/finally/match/not-TYPE_CHECKING
+    synthetic = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from harness import architecture_gate\n"
+        "if not TYPE_CHECKING:\n"
+        "    from . import controlplane\n"
+        "try:\n"
+        "    pass\n"
+        "except RuntimeError:\n"
+        "    from harness.context import model\n"
+        "finally:\n"
+        "    match 1:\n"
+        "        case _:\n"
+        "            from harness import quality_gate\n"
+    )
+    detected = runtime_harness_imports(
+        src_root / "publication_core.py", source_override=synthetic
+    )
+    assert "harness.architecture_gate" not in detected
+    assert {
+        "harness.controlplane",
+        "harness.context.model",
+        "harness.quality_gate",
+    } <= detected
+
+    assert runtime_harness_imports(src_root / "errors.py") == set()
+    assert runtime_harness_imports(src_root / "publication_fs.py") == set()
+    assert runtime_harness_imports(src_root / "publication_core.py") <= {
+        "harness",
+        "harness.publication_fs",
+    }
+    assert not any(
+        dep.startswith("harness.context")
+        or dep in {"harness.quality_gate", "harness.workspace", "harness.controlplane"}
+        for dep in runtime_harness_imports(src_root / "schema_resources.py")
+    )
+    assert "harness.context.model" not in runtime_harness_imports(src_root / "source_access.py")
+    assert runtime_harness_imports(src_root / "context" / "model.py") <= {"harness.errors"}
+
+    encapsulated_private = {
+        "_locked",
+        "_pending_paths",
+        "_open_child",
+        "_identity",
+        "_observe",
+        "_write_new",
+        "_unsupported",
+        "_resources",
+        "_relative",
+    }
+    owning_module_aliases = {
+        "publication_journal",
+        "transaction_recovery",
+        "publication_fs",
+        "publication_core",
+        "journal",
+        "core",
+        "fs",
+    }
+    private_leaks = []
+    for path in sorted(src_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                hit = sorted({alias.name for alias in node.names} & encapsulated_private)
+                if hit:
+                    private_leaks.append(f"{path.relative_to(REPO)}:{node.lineno}: {hit}")
+            elif (
+                isinstance(node, ast.Attribute)
+                and node.attr in encapsulated_private
+                and isinstance(node.value, ast.Name)
+                and node.value.id in owning_module_aliases
+            ):
+                private_leaks.append(
+                    f"{path.relative_to(REPO)}:{node.lineno}: {node.value.id}.{node.attr}"
+                )
+    assert private_leaks == []
+
+
+def test_source_scope_denies_telemetry_lock_inside_scope_when_cwd_is_outside(
+    tmp_path, monkeypatch
+):
+    import pytest
+
+    from harness import source_access
+    from harness.errors import ContextBuildError
+    from harness.telemetry_lock import telemetry_lock
+
+    outside_cwd = tmp_path / "outside-cwd"
+    outside_cwd.mkdir()
+    repo_root = tmp_path / "repo"
+    harness_dir = repo_root / ".harness"
+    harness_dir.mkdir(parents=True)
+    rogue_locks = harness_dir / "rogue-locks"
+
+    monkeypatch.chdir(outside_cwd)
+    monkeypatch.setenv("HARNESS_LOCK_DIR", str(rogue_locks))
+    with pytest.raises(ContextBuildError, match="CONTEXT_REFERENCE_BROKEN"):
+        with source_access.source_scope(repo_root, allowed=()):
+            with telemetry_lock(harness_dir):
+                pass
+    assert not rogue_locks.exists()
+
+    symlink_lock_dir = outside_cwd / "lock-link"
+    rogue_target = harness_dir / "symlinked-locks"
+    rogue_target.mkdir()
+    symlink_lock_dir.symlink_to(rogue_target)
+    monkeypatch.setenv("HARNESS_LOCK_DIR", str(symlink_lock_dir))
+    with pytest.raises(ContextBuildError, match="CONTEXT_REFERENCE_BROKEN"):
+        with source_access.source_scope(repo_root, allowed=()):
+            with telemetry_lock(harness_dir):
+                pass
+    assert list(rogue_target.iterdir()) == []
+
+
+def test_publication_core_and_journal_seams_reject_non_basename_traversal(tmp_path):
+    import os
+
+    import pytest
+
+    from harness import (
+        publication_core,
+        publication_fs,
+        publication_journal,
+        transaction,
+    )
+
+    dir_fd = publication_fs.open_directory(tmp_path)
+    try:
+        bad_names = ("", ".", "..", "../escape", "/etc/hosts", "a/b", "a\\b", "a\x00b")
+        for bad in bad_names:
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_core.child_identity(dir_fd, bad)
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_core.observe_regular_file(
+                    dir_fd, bad, conflict_error=lambda: OSError("conflict")
+                )
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_core.read_canonical_json(
+                    dir_fd, bad, conflict_error=lambda: OSError("conflict")
+                )
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_core.write_exclusive_json(dir_fd, bad, {"ok": True})
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_core.open_child_directory(dir_fd, bad)
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_journal.child_identity(dir_fd, bad)
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_journal.observe_member(dir_fd, bad)
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_journal.write_exclusive_json(dir_fd, bad, {"ok": True})
+            with pytest.raises(ValueError, match="PUBLICATION_NAME_INVALID"):
+                publication_journal.open_child_directory(dir_fd, bad)
+
+        for bad_parent in (Path("/etc"), Path(".."), Path("../escape"), Path("a/../b")):
+            with pytest.raises(ValueError, match="PUBLICATION_"):
+                publication_core.open_parent_directory(dir_fd, bad_parent)
+
+        same_fd = publication_core.open_parent_directory(dir_fd, Path("."))
+        os.close(same_fd)
+    finally:
+        os.close(dir_fd)
+
+    root = tmp_path / ".harness"
+    (root / ".staging").mkdir(parents=True)
+    with pytest.raises(ValueError):
+        transaction._retain_stage(root, root / ".staging" / "..")
+    assert not (root / ".publication-retained").exists()
+
+
+def test_all_encapsulated_module_monkeypatch_aliases_intercept_migrated_callers(
+    tmp_path, monkeypatch
+):
+    from harness import publication_fs, transaction_recovery
+    from harness.storage import experiments, journal
+
+    calls: list[str] = []
+
+    monkeypatch.setattr(
+        transaction_recovery, "_locked", lambda root: calls.append("locked")
+    )
+    transaction_recovery.require_publication_lock(tmp_path)
+    assert calls == ["locked"]
+
+    monkeypatch.setattr(
+        transaction_recovery,
+        "_pending_paths",
+        lambda root: (calls.append("pending") or []),
+    )
+    assert transaction_recovery.pending_publication_paths(tmp_path) == []
+    assert calls == ["locked", "pending"]
+
+    monkeypatch.setattr(
+        publication_fs,
+        "_unsupported",
+        lambda code=0: (
+            calls.append("unsupported")
+            or publication_fs.PublicationUnsupported(code, "INTERCEPTED")
+        ),
+    )
+    err = publication_fs.unsupported_publication(45)
+    assert "INTERCEPTED" in str(err)
+    assert calls == ["locked", "pending", "unsupported"]
+
+    from contextlib import contextmanager
+
+    @contextmanager
+    def fake_resources():
+        calls.append("resources")
+        yield "fake-stack"
+
+    monkeypatch.setattr(journal, "_resources", fake_resources)
+    with journal.managed_resources() as stack:
+        assert stack == "fake-stack"
+    assert calls == ["locked", "pending", "unsupported", "resources"]
+
+    monkeypatch.setattr(
+        journal,
+        "_relative",
+        lambda value: (calls.append(f"relative:{value}") or Path(value)),
+    )
+    assert experiments.validate_relative_path("a/b") == Path("a/b")
+    assert calls == ["locked", "pending", "unsupported", "resources", "relative:a/b"]

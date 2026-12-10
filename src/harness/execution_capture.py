@@ -13,7 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .execution_proof import FIELDS, runs
-from .publication_fs import _unsupported
+from .publication_fs import unsupported_publication
 
 LIMIT = 16 * 1024 * 1024
 _CLEANUP_SECONDS = 1.0
@@ -38,7 +38,7 @@ def _stop_command(process):
 def run_command(command, *, timeout, env=None):
     """Run trusted shell text on macOS; preserve primary failure after bounded cleanup."""
     if sys.platform != "darwin":
-        raise _unsupported()
+        raise unsupported_publication()
     process = subprocess.Popen(
         command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, env=env, start_new_session=True,
@@ -105,7 +105,7 @@ def supported_command(command, depth=0):
 
 def run(command, timeout, repository):
     if sys.platform != "darwin":
-        raise _unsupported()
+        raise unsupported_publication()
     repository = Path(repository).resolve()
     with tempfile.TemporaryDirectory(prefix="harness-pytest-report-") as temporary:
         nonce = uuid.uuid4().hex

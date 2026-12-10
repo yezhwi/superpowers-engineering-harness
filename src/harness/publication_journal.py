@@ -8,8 +8,6 @@ Unknown identities/content stop recovery, rather than authorize a guessed repair
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import os
 import re
 import stat
@@ -17,13 +15,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from . import publication_core as core
 from . import publication_fs as fs
-from .transaction_recovery import ERROR, _locked
+from .transaction_recovery import (
+    ERROR,
+    pending_publication_paths,
+    require_publication_lock,
+)
 
-_RESERVED = {'.transactions', '.publication-retained', '.staging'}
+_RESERVED = core.RESERVED_PUBLICATION_DIRS
 _STATES = {'PREPARED', 'APPLYING', 'VALIDATING', 'ABORTING', 'COMMITTED', 'ABORTED', 'BLOCKED'}
-_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_READ = core.REG_READ_FLAGS
 
 
 def _blocked() -> OSError:
@@ -31,15 +33,15 @@ def _blocked() -> OSError:
 
 
 def _digest(content: bytes | None) -> str | None:
-    return None if content is None else hashlib.sha256(content).hexdigest()
+    return core.optional_sha256_hex(content)
 
 
 def _encoded(document: dict) -> bytes:
-    return json.dumps(document, sort_keys=True, separators=(',', ':')).encode()
+    return core.canonical_json_bytes(document)
 
 
 def _id(info) -> list[int]:
-    return [info.st_dev, info.st_ino]
+    return core.stat_identity(info)
 
 
 def _name(path: str) -> Path:
@@ -53,77 +55,58 @@ def _name(path: str) -> Path:
 
 
 def _identity(fd: int, name: str) -> list[int] | None:
-    try:
-        return _id(os.stat(name, dir_fd=fd, follow_symlinks=False))
-    except FileNotFoundError:
-        return None
+    return core.child_identity(fd, name)
 
 
 def _observe(fd: int, name: str) -> tuple[list[int], str] | None:
-    try:
-        opened = os.open(name, _READ, dir_fd=fd)
-    except FileNotFoundError:
-        return None
-    with os.fdopen(opened, 'rb') as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise _blocked()
-        digest = hashlib.sha256()
-        while chunk := stream.read(65536):
-            digest.update(chunk)
-        if _identity(fd, name) != _id(info):
-            raise _blocked()
-        return _id(info), digest.hexdigest()
+    return core.observe_regular_file(
+        fd,
+        name,
+        conflict_error=_blocked,
+        identity_fn=_identity,
+    )
 
 
 def _read_document(fd: int, name: str) -> dict:
-    opened = os.open(name, _READ, dir_fd=fd)
-    with os.fdopen(opened, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise _blocked()
-        raw = stream.read()
-        result = json.loads(raw)
-    if not isinstance(result, dict) or raw != _encoded(result):
-        raise _blocked()
-    return result
+    return core.read_canonical_json(fd, name, conflict_error=_blocked)
 
 
 def _write_new(fd: int, name: str, document: dict) -> None:
     """Exclusive durable metadata publication, never replace unknown journal bytes."""
-    temporary = f'.record-{uuid4().hex}.tmp'
-    opened = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                     | os.O_CLOEXEC, 0o600, dir_fd=fd)
-    # On interruption/errors keep private temporary bytes, never sweep unknowns.
-    with os.fdopen(opened, 'wb') as stream:
-        stream.write(_encoded(document))
-        stream.flush()
-        os.fsync(stream.fileno())
-    fs.move_noreplace(fd, temporary, fd, name)
-    fs.sync_directory(fd)
+    core.write_exclusive_json(fd, name, document)
 
 
 def _open_child(fd: int, name: str, *, create: bool = False) -> int:
-    if create:
-        try:
-            os.mkdir(name, mode=0o700, dir_fd=fd)
-        except FileExistsError:
-            pass
-        else:
-            fs.sync_directory(fd)
-    return os.open(name, _FLAGS, dir_fd=fd)
+    return core.open_child_directory(fd, name, create=create)
 
 
 def _open_parent(root_fd: int, parent: Path, *, create: bool = False) -> int:
-    fd = os.dup(root_fd)
-    try:
-        for part in parent.parts:
-            child = _open_child(fd, part, create=create)
-            os.close(fd)
-            fd = child
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
+    return core.open_parent_directory(
+        root_fd,
+        parent,
+        create=create,
+        open_child_fn=_open_child,
+    )
+
+
+def child_identity(fd: int, name: str) -> list[int] | None:
+    """Public descriptor-relative stat identity seam."""
+    return _identity(fd, name)
+
+
+def observe_member(fd: int, name: str) -> tuple[list[int], str] | None:
+    """Public descriptor-relative regular-file observation seam."""
+    return _observe(fd, name)
+
+
+def write_exclusive_json(fd: int, name: str, document: dict) -> None:
+    """Public exclusive durable metadata publication seam."""
+    _write_new(fd, name, document)
+
+
+def open_child_directory(fd: int, name: str, *, create: bool = False) -> int:
+    """Public descriptor-relative child directory open seam."""
+    return _open_child(fd, name, create=create)
 
 
 @dataclass(frozen=True)
@@ -263,7 +246,7 @@ class Operation:
             raise cleanup_error
 
     def _check(self):
-        _locked(self.root)
+        require_publication_lock(self.root)
         if str(self.root) != self.document['root_path']:
             raise _blocked()
         for key, expected in [('root', self.document['root']), *self.document['storage'].items()]:
@@ -476,12 +459,11 @@ class Operation:
 
 def prepare(root: Path, members: tuple[Member, ...]) -> Operation:
     root = root.absolute()
-    _locked(root)
+    require_publication_lock(root)
     from .storage.layout import require_custom_root_admission, require_layout_admission
-    from .transaction_recovery import _pending_paths
 
     require_custom_root_admission(root)
-    if _pending_paths(root):
+    if pending_publication_paths(root):
         raise _blocked()
     require_layout_admission(root)
     if not members or any(not isinstance(member, Member) for member in members):
@@ -547,7 +529,7 @@ def prepare(root: Path, members: tuple[Member, ...]) -> Operation:
 
 def recover(root: Path, operation_path: Path) -> None:
     root = root.absolute()
-    _locked(root)
+    require_publication_lock(root)
     fds = {}
     try:
         fds['root'] = fs.open_directory(root)

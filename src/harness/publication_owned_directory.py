@@ -111,11 +111,11 @@ def _fd_identity(fd):
 
 
 def _new_private_child(parent, name):
-    from .publication_journal import _open_child
+    from .publication_journal import open_child_directory
 
     os.mkdir(name, mode=0o700, dir_fd=parent)
     fs.sync_directory(parent)
-    descriptor = _open_child(parent, name)
+    descriptor = open_child_directory(parent, name)
     try:
         fs.sync_directory(descriptor)
     except BaseException as error:
@@ -152,11 +152,11 @@ class PreparedOwnedDirectory:
         self._journal = None
 
     def _check(self):
-        from .transaction_recovery import _locked
+        from .transaction_recovery import require_publication_lock
 
         if self._closed or os.getpid() != self._process or threading.get_ident() != self._thread:
             raise _prepare_blocked()
-        _locked(self._root)
+        require_publication_lock(self._root)
         if self._journal is not None:
             self._journal._check()
             return
@@ -192,18 +192,18 @@ class PreparedOwnedDirectory:
                 or set(os.listdir(self._fds["capability"])) != {"files", "directories"}
                 or set(os.listdir(self._fds["active"])) != expected_active):
             raise _prepare_blocked()
-        from .publication_journal import _observe
+        from .publication_journal import observe_member
 
         for name, expected in self._staged.items():
-            if _observe(self._fds["slots"], name) != expected:
+            if observe_member(self._fds["slots"], name) != expected:
                 raise _prepare_blocked()
-        if self._initial is not None and _observe(self._fds["active"], self._publication_id + ".json") != self._initial:
+        if self._initial is not None and observe_member(self._fds["active"], self._publication_id + ".json") != self._initial:
             raise _prepare_blocked()
         if self._sources is not None:
             finding_name, original = self._sources
-            if (_observe(self._fds["findings"], finding_name) != original
+            if (observe_member(self._fds["findings"], finding_name) != original
                     or (self._mode == "existing"
-                        and _observe(self._fds["directory"], self._operation_id + ".json") is not None)):
+                        and observe_member(self._fds["directory"], self._operation_id + ".json") is not None)):
                 raise _prepare_blocked()
         if self._mode == "create":
             try:
@@ -257,8 +257,11 @@ def prepare_owned_directory(root: Path, *, maintenance_operation_id: str,
     Requires an authorized apply caller holding the publication lock throughout
     the context. No dry-run entry or implicit recovery is provided here.
     """
-    from .publication_journal import _open_child
-    from .transaction_recovery import _locked, require_no_pending_publications
+    from .publication_journal import open_child_directory
+    from .transaction_recovery import (
+        require_no_pending_publications,
+        require_publication_lock,
+    )
 
     root = Path(root).absolute()
     if (root.name != ".harness" or ".." in root.parts
@@ -273,12 +276,12 @@ def prepare_owned_directory(root: Path, *, maintenance_operation_id: str,
         mode = "existing"
     else:
         raise _prepare_blocked()
-    _locked(root)
+    require_publication_lock(root)
     require_no_pending_publications(root)
     fds, prepared = {}, None
     try:
         fds["root"] = fs.open_directory(root)
-        fds["findings"] = _open_child(fds["root"], "findings")
+        fds["findings"] = open_child_directory(fds["root"], "findings")
         try:
             before = os.stat("proof-maintenance", dir_fd=fds["root"], follow_symlinks=False)
         except FileNotFoundError:
@@ -290,13 +293,13 @@ def prepare_owned_directory(root: Path, *, maintenance_operation_id: str,
             if (before is None or not stat.S_ISDIR(before.st_mode)
                     or (before.st_dev, before.st_ino) != directory_before):
                 raise _prepare_blocked()
-            fds["directory"] = _open_child(fds["root"], "proof-maintenance")
+            fds["directory"] = open_child_directory(fds["root"], "proof-maintenance")
             if _fd_identity(fds["directory"]) != directory_before:
                 raise _prepare_blocked()
-        fds["active"] = _open_child(fds["root"], ".transactions", create=True)
+        fds["active"] = open_child_directory(fds["root"], ".transactions", create=True)
         if os.listdir(fds["active"]):
             raise _prepare_blocked()
-        fds["retained"] = _open_child(fds["root"], ".publication-retained", create=True)
+        fds["retained"] = open_child_directory(fds["root"], ".publication-retained", create=True)
         publication_id = uuid4().hex
         fds["slots"] = _new_private_child(fds["retained"], publication_id)
         fds["capability"] = _new_private_child(fds["slots"], "capability")
@@ -319,7 +322,7 @@ def prepare_owned_directory(root: Path, *, maintenance_operation_id: str,
 
 
 def _sync_owned_file(parent, name, expected):
-    from .publication_journal import _identity
+    from .publication_journal import child_identity
 
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
     try:
@@ -327,7 +330,7 @@ def _sync_owned_file(parent, name, expected):
         if not stat.S_ISREG(info.st_mode) or [info.st_dev, info.st_ino] != expected:
             raise _journal_blocked()
         os.fsync(descriptor)
-        if _identity(parent, name) != expected:
+        if child_identity(parent, name) != expected:
             raise _journal_blocked()
     except BaseException as error:
         try:
@@ -373,14 +376,14 @@ class _OwnedDirectoryOperation:
         self._save(document)
 
     def _sync(self):
-        from .publication_journal import _observe
+        from .publication_journal import observe_member
 
         self._check()
         document = self.snapshot["document"]
         for parent, name in [("slots", "event"), ("slots", "finding"),
                              ("directory", document["maintenance_operation_id"] + ".json"),
                              ("findings", Path(document["members"][1]["path"]).name)]:
-            observed = _observe(self.fds[parent], name)
+            observed = observe_member(self.fds[parent], name)
             if observed is not None:
                 _sync_owned_file(self.fds[parent], name, observed[0])
         for name in ("directory", "slots", "findings", "root"):
@@ -470,7 +473,7 @@ class _OwnedDirectoryOperation:
         self.finish()
 
     def finish(self):
-        from .publication_journal import _observe
+        from .publication_journal import observe_member
 
         self._check()
         if self.snapshot["document"]["state"] not in {"COMMITTED", "ABORTED"}:
@@ -486,7 +489,7 @@ class _OwnedDirectoryOperation:
                                   records=self.snapshot["records"], pending={temporary: pin})
             fs.move_noreplace(self.fds["slots"], temporary, self.fds["slots"], "manifest.json")
             fs.sync_directory(self.fds["slots"])
-            if _observe(self.fds["slots"], "manifest.json") != pin:
+            if observe_member(self.fds["slots"], "manifest.json") != pin:
                 raise _journal_blocked()
             current = _capture_owned_journal(self.root, self.snapshot["operation_path"])
             if (current["initial"] != self.snapshot["initial"] or current["document"] != self.snapshot["document"]
@@ -542,12 +545,12 @@ def publish_owned_directory(prepared, artifacts, *, expected_sources,
 
 def recover_owned_directory(root, operation_path):
     """Explicit, continuous-lock recovery: settle facts, then only abort/retire."""
-    from .publication_journal import _identity, _open_child
+    from .publication_journal import child_identity, open_child_directory
     from .storage.layout import require_custom_root_admission, require_layout_admission
-    from .transaction_recovery import _locked
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     require_custom_root_admission(root)
     require_layout_admission(root)
     snapshot = _capture_owned_journal(root, operation_path)
@@ -555,13 +558,13 @@ def recover_owned_directory(root, operation_path):
     fds = {}
     try:
         fds["root"] = fs.open_directory(root)
-        fds["active"] = _open_child(fds["root"], ".transactions")
-        fds["retained"] = _open_child(fds["root"], ".publication-retained")
-        fds["slots"] = _open_child(fds["retained"], document["id"])
-        fds["findings"] = _open_child(fds["root"], "findings")
-        canonical = _identity(fds["root"], "proof-maintenance")
+        fds["active"] = open_child_directory(fds["root"], ".transactions")
+        fds["retained"] = open_child_directory(fds["root"], ".publication-retained")
+        fds["slots"] = open_child_directory(fds["retained"], document["id"])
+        fds["findings"] = open_child_directory(fds["root"], "findings")
+        canonical = child_identity(fds["root"], "proof-maintenance")
         parent, name = (("root", "proof-maintenance") if canonical is not None else ("slots", "directory"))
-        fds["directory"] = _open_child(fds[parent], name)
+        fds["directory"] = open_child_directory(fds[parent], name)
         expected = {"root": document["root"], **document["storage"], "findings": document["parents"]["findings"],
                     "directory": document["directory"].get("candidate", document["directory"]["before"])}
         if any(list(_fd_identity(fd)) != expected[key] for key, fd in fds.items()):
@@ -578,7 +581,7 @@ def recover_owned_directory(root, operation_path):
 
 def _write_exclusive_owned_file(parent, name, content):
     """Exclusive synced file; callers own phase/namespace admission and parents."""
-    from .publication_journal import _observe
+    from .publication_journal import observe_member
 
     opened = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                      0o600, dir_fd=parent)
@@ -604,7 +607,7 @@ def _write_exclusive_owned_file(parent, name, content):
         raise
     else:
         stream.close()
-    if _observe(parent, name) != expected:
+    if observe_member(parent, name) != expected:
         raise _prepare_blocked()
     return expected
 
@@ -652,7 +655,7 @@ def _prepare_initial_journal(prepared, artifacts, *, expected_sources,
     performs no forward actions; failed attempts consume the handle and never
     trigger retry or cleanup here.
     """
-    from .publication_journal import _observe
+    from .publication_journal import observe_member
     from .transaction import StagedArtifact
 
     if type(prepared) is not PreparedOwnedDirectory:
@@ -675,7 +678,7 @@ def _prepare_initial_journal(prepared, artifacts, *, expected_sources,
             or not _journal_identity(list(expected_finding_identity))):
         raise _prepare_blocked()
     prepared._consumed = True
-    original = _observe(prepared._fds["findings"], Path(finding.relative_path).name)
+    original = observe_member(prepared._fds["findings"], Path(finding.relative_path).name)
     if (original is None or original[0] != list(expected_finding_identity)
             or original[1] != hashlib.sha256(expected_sources[finding.relative_path]).hexdigest()):
         raise _prepare_blocked()
@@ -706,11 +709,11 @@ def _append_owned_frame(root, snapshot, after, *, _durability=None):
     actual moved members and complete domain checks. This primitive is not such
     an owner and no CLI reaches it. Failures never trigger retry or compensation.
     """
-    from .publication_journal import _observe, _open_child
-    from .transaction_recovery import _locked
+    from .publication_journal import observe_member, open_child_directory
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     if _durability is not None:
         if type(_durability) is not dict:
             raise _journal_blocked()
@@ -737,8 +740,8 @@ def _append_owned_frame(root, snapshot, after, *, _durability=None):
     fds = {}
     try:
         fds["root"] = fs.open_directory(root)
-        fds["retained"] = _open_child(fds["root"], ".publication-retained")
-        fds["slots"] = _open_child(fds["retained"], current["document"]["id"])
+        fds["retained"] = open_child_directory(fds["root"], ".publication-retained")
+        fds["slots"] = open_child_directory(fds["retained"], current["document"]["id"])
         for key, descriptor in fds.items():
             expected = after["root"] if key == "root" else after["storage"][key]
             if list(_fd_identity(descriptor)) != expected:
@@ -748,7 +751,7 @@ def _append_owned_frame(root, snapshot, after, *, _durability=None):
                               pending={temporary: pin})
         fs.move_noreplace(fds["slots"], temporary, fds["slots"], name)
         fs.sync_directory(fds["slots"])
-        if _observe(fds["slots"], name) != pin:
+        if observe_member(fds["slots"], name) != pin:
             raise _journal_blocked()
         if _durability is not None:
             _durability["durable"] = True
@@ -765,7 +768,7 @@ def _append_owned_frame(root, snapshot, after, *, _durability=None):
 
 def _read_owned_record(parent, name):
     """Capture strict no-follow regular-file raw bytes and their exact inode."""
-    from .publication_journal import _identity
+    from .publication_journal import child_identity
 
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=parent)
     try:
@@ -782,7 +785,7 @@ def _read_owned_record(parent, name):
             raise _journal_blocked()
         raw = stream.read()
         identity = [info.st_dev, info.st_ino]
-        if _identity(parent, name) != identity:
+        if child_identity(parent, name) != identity:
             raise _journal_blocked()
     except BaseException as error:
         try:
@@ -802,11 +805,11 @@ def _capture_owned_journal(root, operation_path):
     not signed provenance or permission. Invocation owners must retain/compare
     returned pins to detect a later replacement of an otherwise valid history.
     """
-    from .publication_journal import _open_child
-    from .transaction_recovery import _locked
+    from .publication_journal import open_child_directory
+    from .transaction_recovery import require_publication_lock
 
     root, operation_path = Path(root).absolute(), Path(operation_path).absolute()
-    _locked(root)
+    require_publication_lock(root)
     retired = operation_path.name == "active.json"
     identifier = operation_path.parent.name if retired else operation_path.stem
     expected_path = (root / ".publication-retained" / identifier / "active.json" if retired
@@ -816,9 +819,9 @@ def _capture_owned_journal(root, operation_path):
     fds = {}
     try:
         fds["root"] = fs.open_directory(root)
-        fds["active"] = _open_child(fds["root"], ".transactions")
-        fds["retained"] = _open_child(fds["root"], ".publication-retained")
-        fds["slots"] = _open_child(fds["retained"], identifier)
+        fds["active"] = open_child_directory(fds["root"], ".transactions")
+        fds["retained"] = open_child_directory(fds["root"], ".publication-retained")
+        fds["slots"] = open_child_directory(fds["retained"], identifier)
         raw, initial = _read_owned_record(fds["slots"] if retired else fds["active"], operation_path.name)
         document = _decode_initial_manifest(raw)
         if (document["id"] != identifier or document["root_path"] != str(root)
@@ -874,7 +877,7 @@ def _layout_record_pins(document, records):
 
 
 def _check_layout_bindings(root, document, fds, bindings):
-    from .publication_journal import _identity
+    from .publication_journal import child_identity
 
     named = fs.open_directory(root)
     try:
@@ -889,20 +892,20 @@ def _check_layout_bindings(root, document, fds, bindings):
     else:
         os.close(named)
     for key, parent, name, expected in bindings:
-        if list(_fd_identity(fds[key])) != expected or _identity(fds[parent], name) != expected:
+        if list(_fd_identity(fds[key])) != expected or child_identity(fds[parent], name) != expected:
             raise _journal_blocked()
 
 
 def _observe_layout_members(document, fds, *, canonical_directory):
-    from .publication_journal import _observe
+    from .publication_journal import observe_member
 
     members = document["members"]
     event_name = Path(members[0]["path"]).name
     observations = {
-        "event": (_observe(fds["directory"], event_name) if canonical_directory else None,
-                  _observe(fds["slots"], "event")),
-        "finding": (_observe(fds["findings"], Path(members[1]["path"]).name),
-                    _observe(fds["slots"], "finding")),
+        "event": (observe_member(fds["directory"], event_name) if canonical_directory else None,
+                  observe_member(fds["slots"], "event")),
+        "finding": (observe_member(fds["findings"], Path(members[1]["path"]).name),
+                    observe_member(fds["slots"], "finding")),
     }
     side = None
     for role, member in _journal_objects(document):
@@ -955,11 +958,15 @@ def _inspect_owned_layout(root, document, *, initial, records=None, pending=None
     replayed document before this call. This is NOT a journal loader or authority
     check. Intent return is 'before'/'after', preserving its recorded direction.
     """
-    from .publication_journal import _identity, _observe, _open_child
-    from .transaction_recovery import _locked
+    from .publication_journal import (
+        child_identity,
+        observe_member,
+        open_child_directory,
+    )
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     _validate_manifest(document)
     document = copy.deepcopy(document)
     initial = copy.deepcopy(initial)
@@ -998,13 +1005,13 @@ def _inspect_owned_layout(root, document, *, initial, records=None, pending=None
             ("directory_capability", "capability", "directories", document["storage"]["directory_capability"]),
             ("findings", "root", "findings", document["parents"]["findings"]),
         ]:
-            fds[key] = _open_child(fds[parent], name)
+            fds[key] = open_child_directory(fds[parent], name)
             bindings.append((key, parent, name, expected))
             if list(_fd_identity(fds[key])) != expected:
                 raise _journal_blocked()
         directory = document["directory"]
-        canonical = _identity(fds["root"], "proof-maintenance")
-        private = _identity(fds["slots"], "directory")
+        canonical = child_identity(fds["root"], "proof-maintenance")
+        private = child_identity(fds["slots"], "directory")
         if directory["mode"] == "existing":
             if canonical != directory["before"] or private is not None:
                 raise _journal_blocked()
@@ -1020,13 +1027,13 @@ def _inspect_owned_layout(root, document, *, initial, records=None, pending=None
                 parent, name = "slots", "directory"
             else:
                 raise _journal_blocked()
-        fds["directory"] = _open_child(fds[parent], name)
+        fds["directory"] = open_child_directory(fds[parent], name)
         bindings.append(("directory", parent, name, expected))
         previous = None
         for _ in range(2):
             _check_layout_bindings(root, document, fds, bindings)
-            if (_identity(fds["root"], "proof-maintenance") != canonical
-                    or _identity(fds["slots"], "directory") != private):
+            if (child_identity(fds["root"], "proof-maintenance") != canonical
+                    or child_identity(fds["slots"], "directory") != private):
                 raise _journal_blocked()
             observed = _observe_layout_members(document, fds, canonical_directory=canonical_directory)
             side, private_names, _members = observed
@@ -1038,9 +1045,9 @@ def _inspect_owned_layout(root, document, *, initial, records=None, pending=None
                 raise _journal_blocked()
             active_parent, active_name = (("slots", "active.json") if retired
                                           else ("active", document["id"] + ".json"))
-            if _observe(fds[active_parent], active_name) != initial:
+            if observe_member(fds[active_parent], active_name) != initial:
                 raise _journal_blocked()
-            if any(_observe(fds["slots"], name) != value for name, value in (*records.items(), *pending.items())):
+            if any(observe_member(fds["slots"], name) != value for name, value in (*records.items(), *pending.items())):
                 raise _journal_blocked()
             if previous is not None and observed != previous:
                 raise _journal_blocked()

@@ -19,10 +19,14 @@ class PublicationAdmissionError(OSError):
     """Canonical facts cannot be consumed until publication is resolved."""
 
 
-def _locked(root: Path):
+def _locked(root: Path) -> None:
     from .telemetry_lock import _HELD, _owner_key
     if _owner_key(root) not in getattr(_HELD, 'paths', set()):
         raise OSError(f'{ERROR}: publication lock required')
+
+
+def require_publication_lock(root: Path) -> None:
+    _locked(root)
 
 
 def _path(root: Path, name: str) -> Path:
@@ -199,6 +203,10 @@ def _pending_paths(root: Path) -> list[Path]:
         if path.suffix != '.json':
             raise OSError(f'{ERROR}: unknown journal member')
     return paths
+
+
+def pending_publication_paths(root: Path) -> list[Path]:
+    return _pending_paths(root)
 
 
 def require_no_pending_publications(root: Path) -> None:

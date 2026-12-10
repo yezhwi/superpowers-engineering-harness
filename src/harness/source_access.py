@@ -17,7 +17,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from threading import Lock
 
-from harness.context.model import ContextBuildError
+from harness.errors import ContextBuildError
 
 
 @dataclass
@@ -195,6 +195,63 @@ def _trusted_beneath_fd(descriptor: int) -> bool:
     )
 
 
+def _handle_telemetry_lock_open(raw_path: Path) -> bool:
+    """Audit dir_fd opens from telemetry_lock; deny immediately if lock dir touches any scope."""
+    try:
+        caller = sys._getframe(2)
+    except ValueError:
+        return False
+    if caller.f_code.co_name not in {
+        "_is_usable_private_dir",
+        "_open_private_lock_dir",
+        "_open_lock_file",
+    }:
+        return False
+    from harness import telemetry_lock
+
+    code = caller.f_code
+    if code is telemetry_lock._is_usable_private_dir.__code__:
+        lock_dir = caller.f_locals.get("candidate")
+        is_lock_file = False
+    elif code is telemetry_lock._open_private_lock_dir.__code__:
+        lock_dir = caller.f_locals.get("directory")
+        is_lock_file = False
+    elif code is telemetry_lock._open_lock_file.__code__:
+        lock_dir = caller.f_locals.get("directory")
+        is_lock_file = True
+    else:
+        return False
+
+    scopes = _SCOPES.get()
+    if not isinstance(lock_dir, Path) or not lock_dir.is_absolute() or ".." in lock_dir.parts:
+        _deny(scopes[-1])
+    if is_lock_file:
+        filename = caller.f_locals.get("filename")
+        if (
+            not isinstance(filename, str)
+            or not filename
+            or filename in {".", ".."}
+            or "/" in filename
+            or "\\" in filename
+        ):
+            _deny(scopes[-1])
+        allowed_names = {filename}
+    else:
+        allowed_names = {lock_dir.anchor, *lock_dir.parts[1:]}
+
+    if os.fsdecode(raw_path) not in allowed_names:
+        _deny(scopes[-1])
+    lexical_dir = Path(os.path.abspath(lock_dir))
+    try:
+        resolved_dir = lexical_dir.resolve()
+    except (OSError, RuntimeError):
+        _deny(scopes[-1])
+    for scope in scopes:
+        if lexical_dir.is_relative_to(scope.root) or resolved_dir.is_relative_to(scope.root):
+            _deny(scope)
+    return True
+
+
 def _audit(event: str, args: tuple) -> None:
     if event != "open" or not _SCOPES.get():
         return
@@ -206,7 +263,11 @@ def _audit(event: str, args: tuple) -> None:
         _deny(_SCOPES.get()[-1])
     raw_path = Path(os.fsdecode(path))
     candidate = Path(os.path.abspath(raw_path))
-    if candidate == _PACKAGE_OPEN.get() or _trusted_beneath_open(candidate):
+    if (
+        candidate == _PACKAGE_OPEN.get()
+        or _trusted_beneath_open(candidate)
+        or _handle_telemetry_lock_open(raw_path)
+    ):
         return
     if not raw_path.is_absolute():
         for scope in _SCOPES.get():

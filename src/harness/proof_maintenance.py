@@ -217,9 +217,12 @@ def _finding_observations(root, fid, *, operation_id=None):
     root = Path(root).absolute()
     target = identity = None
     if operation_id is not None:
-        from .transaction_recovery import _locked, require_no_pending_publications
+        from .transaction_recovery import (
+            require_no_pending_publications,
+            require_publication_lock,
+        )
 
-        _locked(root)
+        require_publication_lock(root)
         if not isinstance(operation_id, str) or re.fullmatch(r"[0-9a-f]{32}", operation_id) is None:
             _fail("PROOF_MAINTENANCE_GRANT_INVALID")
         identity = source_access.node_identity_beneath(root, root, node_kind="directory")
@@ -514,10 +517,10 @@ def _first_operation_observations(root: Path, fid: str, green_ref: str, closure_
     first-before-Finding checks. The caller retains the original lock; matching
     facts are not authority, success or a prepared publication handle.
     """
-    from .transaction_recovery import _locked
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)  # Never acquire/release a lock internally or fake ownership.
+    require_publication_lock(root)  # Never acquire/release a lock internally or fake ownership.
     if not isinstance(reason, str) or not reason.strip():
         _fail("PROOF_MAINTENANCE_REASON_INVALID")
     identity = source_access.node_identity_beneath(root, root, node_kind="directory")
@@ -563,10 +566,13 @@ def _latest_request_observations(root: Path, fid: str, green_ref: str, closure_r
     Private facts only: authenticated model/history and request equality are not
     durable publication, COMMITTED outcome, lock lifetime or retry success.
     """
-    from .transaction_recovery import _locked, require_no_pending_publications
+    from .transaction_recovery import (
+        require_no_pending_publications,
+        require_publication_lock,
+    )
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     if not isinstance(reason, str) or not reason.strip():
         _fail("PROOF_MAINTENANCE_REASON_INVALID")
     identifiers = ((fid, r"FND-[0-9]+"), (operation_id, r"[0-9a-f]{32}"),
@@ -710,10 +716,10 @@ def _prepared_publication_payloads(root: Path, first: dict, prepared) -> dict:
 
     from .publication_owned_directory import PreparedOwnedDirectory
     from .transaction import StagedArtifact
-    from .transaction_recovery import _locked
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     if type(prepared) is not PreparedOwnedDirectory:
         _fail("PROOF_MAINTENANCE_INPUT_INVALID")
     publication_id, directory_identity, mode = prepared.publication_id, prepared.directory_identity, prepared.mode
@@ -807,10 +813,10 @@ def _validate_published_payloads(root: Path, first: dict, prepared, payloads: di
     """
     from .publication_owned_directory import PreparedOwnedDirectory
     from .transaction import StagedArtifact
-    from .transaction_recovery import _locked
+    from .transaction_recovery import require_publication_lock
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     if type(prepared) is not PreparedOwnedDirectory:
         _fail("PROOF_MAINTENANCE_INPUT_INVALID")
     publication_id, identity, mode = prepared.publication_id, prepared.directory_identity, prepared.mode
@@ -952,10 +958,13 @@ def _request_observations(root: Path, fid: str, green_ref: str, closure_refs: tu
     LATEST_RECORDED facts remain facts, including structural-model inputs.
     Caller retains same root/operation/continuous owner; maps aren't wire grants.
     """
-    from .transaction_recovery import _locked, require_no_pending_publications
+    from .transaction_recovery import (
+        require_no_pending_publications,
+        require_publication_lock,
+    )
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     classified = _finding_observations(root, fid, operation_id=operation_id)
     request = {"reason": reason, "operation_id": operation_id, "plan_hash": plan_hash, "decision_id": decision_id}
     if classified["candidate"] == "FIRST":
@@ -1062,10 +1071,13 @@ def _publish_first_observations(root: Path, observed: dict, *, outcome) -> None:
         publish_owned_directory,
     )
     from .transaction import PublicationOutcome
-    from .transaction_recovery import _locked, require_no_pending_publications
+    from .transaction_recovery import (
+        require_no_pending_publications,
+        require_publication_lock,
+    )
 
     root = Path(root).absolute()
-    _locked(root)
+    require_publication_lock(root)
     if observed["candidate"] != "FIRST":
         _fail("PROOF_MAINTENANCE_OPERATION_CONFLICT")
     if type(outcome) is not PublicationOutcome or outcome.committed:

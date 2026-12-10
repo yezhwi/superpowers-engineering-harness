@@ -73,7 +73,7 @@ def stage(
 ) -> Path:
     """Prepare exclusive files through pinned no-follow directories, never truncate."""
     from . import publication_fs as fs
-    from .publication_journal import _name, _open_child, _open_parent
+    from .publication_journal import _name, _open_parent, open_child_directory
 
     root = harness_dir.absolute()
     identifier = uuid4().hex if operation_id is None else operation_id
@@ -104,12 +104,12 @@ def stage(
                 os.close(named_fd)
 
         check_root()
-        staging = _open_child(root_fd, '.staging', create=True)
+        staging = open_child_directory(root_fd, '.staging', create=True)
         fds.append(staging)
         _require_named_directory(root_fd, '.staging', staging)
         os.mkdir(identifier, mode=0o700, dir_fd=staging)
         fs.sync_directory(staging)
-        operation = _open_child(staging, identifier)
+        operation = open_child_directory(staging, identifier)
         fds.append(operation)
 
         def check_storage():
@@ -223,7 +223,7 @@ def _retain_stage(root: Path, path: Path, *, expected: _StageSnapshot | None = N
     leaves canonical transaction committed and all moved input objects retained.
     """
     from . import publication_fs as fs
-    from .publication_journal import _open_child, _write_new
+    from .publication_journal import open_child_directory, write_exclusive_json
 
     if path.parent != root / '.staging':
         raise ValueError('STAGED_ARTIFACT_PATH_INVALID')
@@ -235,22 +235,22 @@ def _retain_stage(root: Path, path: Path, *, expected: _StageSnapshot | None = N
             pinned, named = os.fstat(root_fd), os.fstat(opened)
             if (pinned.st_dev, pinned.st_ino) != (named.st_dev, named.st_ino):
                 raise OSError('STAGED_ARTIFACTS_CHANGED')
-        parent = _open_child(opened, '.staging')
+        parent = open_child_directory(opened, '.staging')
         fds.append(parent)
         _require_named_directory(opened, '.staging', parent)
-        source = _open_child(parent, path.name)
+        source = open_child_directory(parent, path.name)
         fds.append(source)
         info = os.fstat(source)
         identity = (info.st_dev, info.st_ino)
         if expected is not None and identity != expected.identity:
             raise OSError('STAGED_ARTIFACTS_CHANGED')
-        retained = _open_child(opened, '.publication-retained', create=True)
+        retained = open_child_directory(opened, '.publication-retained', create=True)
         fds.append(retained)
         _require_named_directory(opened, '.publication-retained', retained)
         name = 'stage-' + uuid4().hex
         os.mkdir(name, mode=0o700, dir_fd=retained)
         fs.sync_directory(retained)
-        archive = _open_child(retained, name)
+        archive = open_child_directory(retained, name)
         fds.append(archive)
 
         def check_storage():
@@ -266,8 +266,8 @@ def _retain_stage(root: Path, path: Path, *, expected: _StageSnapshot | None = N
             _require_named_directory(retained, name, archive)
 
         check_storage()
-        _write_new(archive, 'manifest.json', {'version': 1, 'kind': 'disposable-stage',
-                                             'source_name': path.name, 'source_identity': list(identity)})
+        write_exclusive_json(archive, 'manifest.json', {'version': 1, 'kind': 'disposable-stage',
+                                                        'source_name': path.name, 'source_identity': list(identity)})
         check_storage()
         _require_named_directory(parent, path.name, source)
         fs.move_noreplace(parent, path.name, archive, 'input')
@@ -275,7 +275,7 @@ def _retain_stage(root: Path, path: Path, *, expected: _StageSnapshot | None = N
         fs.sync_directory(archive)
         check_storage()
         actual = os.stat('input', dir_fd=archive, follow_symlinks=False)
-        _write_new(archive, 'retained.json', {'version': 1, 'observed_identity': [actual.st_dev, actual.st_ino]})
+        write_exclusive_json(archive, 'retained.json', {'version': 1, 'observed_identity': [actual.st_dev, actual.st_ino]})
         if (actual.st_dev, actual.st_ino) != identity:
             raise OSError('STAGED_ARTIFACTS_CHANGED')
         if expected is not None:
