@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import yaml
+from jsonschema import ValidationError
 
 from harness import (
     alignment,
@@ -54,7 +55,7 @@ from harness.task_replacement import (
     restore_architecture_mode,
     trusted_architecture_mode,
 )
-from harness.templates import templates_dir
+from harness.templates import TemplateNotFoundError, templates_dir
 from harness.transaction_recovery import (
     PublicationAdmissionError,
     publication_admission,
@@ -63,6 +64,23 @@ from harness.transaction_recovery import (
 
 class HarnessStateError(Exception):
     """Invalid harness state (maps to exit code 2)."""
+
+
+_EXPECTED_COMMAND_ERRORS = (
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    RecursionError,
+    yaml.YAMLError,
+    ValidationError,
+    HarnessStateError,
+    evidence_validator.EvidenceValidationError,
+    quality_gate.InvalidHarnessState,
+    state_machine.InvalidTransition,
+    TemplateNotFoundError,
+    workspace.WorkspaceError,
+)
 
 
 def _silence_broken_pipe(stream) -> None:
@@ -1257,7 +1275,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         except quality_gate.AlignmentRepairRequired as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        except Exception as exc:
+        except (*quality_gate.gate_command_errors(), RecursionError) as exc:
             print(f"GATE_PREFLIGHT_INVALID: {exc}", file=sys.stderr)
             return 2
         if status != "PASS":
@@ -1271,7 +1289,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         quality_gate.validate_schema(
             task, "task.schema.json", harness_dir / "current-task.yaml"
         )
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
     if target in {'VERIFYING', 'REVIEWING', 'GATING', 'CONVERGED', 'DONE'}:
@@ -1432,7 +1450,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
                 for finding in _findings(harness_dir)
                 if finding.get("status") == "FIXED"
             ]
-        except Exception:
+        except _EXPECTED_COMMAND_ERRORS:
             print("FINDING_STATE_INVALID", file=sys.stderr)
             return 2
         if fixed:
@@ -1462,7 +1480,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
     if current == "SPECIFYING" and target == "PLANNED":
         try:
             diagnostics = _specifying_contract_admission(harness_dir, task)
-        except Exception as exc:
+        except _EXPECTED_COMMAND_ERRORS as exc:
             print(f"CONTRACT_ADMISSION_INVALID: {exc}", file=sys.stderr)
             return 1
         if diagnostics:
@@ -1475,7 +1493,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         try:
             minimal_decision = yaml.safe_load(decision_path.read_text(encoding="utf-8"))
             complexity.validate_minimal_decision(minimal_decision)
-        except Exception as exc:
+        except _EXPECTED_COMMAND_ERRORS as exc:
             print(f"MINIMAL_IMPLEMENTATION_REQUIRED: {exc}", file=sys.stderr)
             return 1
         if profile in {"STANDARD", "STRICT"}:
@@ -1493,7 +1511,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
                     invariants, "invariant.schema.json", invariants_path
                 )
                 issues = test_plan.validate_test_plan(requirements, invariants)
-            except Exception as exc:
+            except _EXPECTED_COMMAND_ERRORS as exc:
                 print("TEST_PLAN_BLOCKED", file=sys.stderr)
                 print(f"  TEST_PLAN_SCHEMA_INVALID: {exc}", file=sys.stderr)
                 print("Next: harness check admission", file=sys.stderr)
@@ -1586,7 +1604,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         except quality_gate.AlignmentRepairRequired as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        except Exception as exc:
+        except (*quality_gate.gate_command_errors(), RecursionError) as exc:
             print(f"GATE_PREFLIGHT_INVALID: {exc}", file=sys.stderr)
             return 2
         if status != "PASS":
@@ -1602,7 +1620,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
                 current_workspace=fingerprint,
                 expected_success=True,
             )
-        except Exception as exc:
+        except _EXPECTED_COMMAND_ERRORS as exc:
             print(f"COMPLEXITY_REVIEW_REQUIRED: {exc}", file=sys.stderr)
             return 1
     if target == "VERIFYING" and profile != "FAST":
@@ -1696,7 +1714,7 @@ def cmd_resume() -> int:
         if target is None:
             raise ValueError("no deterministic recovery route")
         state_machine.require_legal("BLOCKED", target)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
     task["state"] = target
@@ -1777,7 +1795,7 @@ def cmd_check_minimal(source: Path) -> int:
         if document.get("task") != task.get("task", {}).get("id"):
             raise ValueError("task mismatch")
         path = complexity.write_minimal_decision(Path(".harness"), document)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID MINIMAL IMPLEMENTATION: {exc}", file=sys.stderr)
         return 2
     print(f"minimal implementation evidence written: {path}")
@@ -1869,7 +1887,7 @@ def cmd_review_interface(source: Path, base_ref: str | None = None) -> int:
             task_id=task["task"]["id"],
             base_ref=base_ref or task.get("git", {}).get("base_commit"),
         )
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID INTERFACE REVIEW: {exc}", file=sys.stderr)
         return 2
     print(f"interface review written: {path}")
@@ -1893,7 +1911,7 @@ def cmd_review_diagnosability(source: Path, base_ref: str | None = None) -> int:
             base_ref=base,
             task_type=task.get("task", {}).get("type"),
         )
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID DIAGNOSABILITY REVIEW: {exc}", file=sys.stderr)
         return 2
     print(f"diagnosability review written: {path}")
@@ -1935,7 +1953,7 @@ def cmd_review_complexity(source: Path, base_ref: str | None = None) -> int:
             ):
                 raise ValueError("COMPLEXITY_REVIEW_SCOPE_MISMATCH")
         paths = complexity.write_complexity_review(Path(".harness"), review, scope)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID COMPLEXITY REVIEW: {exc}", file=sys.stderr)
         return 2
     print(f"complexity review written: {len(paths)} findings")
@@ -2302,7 +2320,7 @@ def cmd_gate_preflight() -> int:
     except quality_gate.AlignmentRepairRequired as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except Exception as exc:
+    except (*quality_gate.gate_command_errors(), RecursionError) as exc:
         print(f"GATE_PREFLIGHT_INVALID: {exc}", file=sys.stderr)
         return 2
     status, blockers = assessment.status, assessment.blockers
@@ -2719,7 +2737,7 @@ def cmd_finding_transition(
                 finding_id=fid if test_id else None,
                 test_id=test_id,
             )
-        except Exception as exc:
+        except _EXPECTED_COMMAND_ERRORS as exc:
             raise ValueError(str(exc)) from exc
         return evidence_file.name
 
@@ -3029,7 +3047,7 @@ def _cmd_task_classify_locked(level: str, dimensions: dict[str, str]) -> int:
                 "fingerprint": workspace.aggregate_protected_path_fingerprints(contributions),
             },
         }
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"RISK_CLASSIFICATION_INVALID: {exc}", file=sys.stderr)
         return 2
     task["state"] = "CLASSIFIED"
@@ -3046,7 +3064,7 @@ def _cmd_task_classify_locked(level: str, dimensions: dict[str, str]) -> int:
                 replace_paths=frozenset({"current-task.yaml"}),
                 after_publish=lambda: telemetry.update_telemetry(harness_dir, task),
             )
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"RISK_CLASSIFICATION_INVALID: {exc}", file=sys.stderr)
         return 2
     return 0
@@ -3119,7 +3137,7 @@ def _cmd_task_escalate_locked(level: str, reason: str) -> int:
         return 2
     try:
         risk.validate_escalation(risk_record["level"], level)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"RISK_ESCALATION_INVALID: {exc}", file=sys.stderr)
         return 2
     fast_task = risk_record.get("profile") == "FAST"
@@ -3154,7 +3172,7 @@ def _cmd_task_escalate_locked(level: str, reason: str) -> int:
         staged_task["plan_reconciliation"] = _plan_reconciliation_config(level)
         save_task(staged, staged_task)
         publish_replacement(harness_dir, staged)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         if "staged" in locals():
             shutil.rmtree(staged, ignore_errors=True)
         print(f"RISK_ESCALATION_INVALID: {exc}", file=sys.stderr)
@@ -3186,7 +3204,7 @@ def _verify_record(kind: str, rid: str, ref: str) -> int:
             current_workspace=collect_evidence.workspace_fingerprint(),
             expected_success=True,
         )
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"INVALID EVIDENCE: {exc}", file=sys.stderr)
         return 2
     field = "evidence" if kind == "requirement" else "verification"
@@ -3298,7 +3316,7 @@ def cmd_task_new(task_id: str, title: str = "") -> int:
 
         install_replacement_scope(staged, archive)
         publish_replacement(harness_dir, staged)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"TASK_REPLACEMENT_FAILED: {exc}", file=sys.stderr)
         return 2
     print(f"OK: archived task, created {task_id}")
@@ -3402,7 +3420,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
 
         install_replacement_scope(staged, archive)
         publish_replacement(harness_dir, staged)
-    except Exception as exc:
+    except _EXPECTED_COMMAND_ERRORS as exc:
         print(f"TASK_REPLACEMENT_FAILED: {exc}", file=sys.stderr)
         return 2
     print(f"OK: recovered {old_id}, created {task_id}")

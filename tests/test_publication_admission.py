@@ -18,7 +18,7 @@ from harness import (
     source_access,
     transaction_recovery,
 )
-from harness.telemetry_lock import telemetry_lock
+from harness.telemetry_lock import lock_path, telemetry_lock
 
 harness = test_context_builder.harness
 
@@ -220,10 +220,9 @@ def test_architecture_owner_covers_reads_and_projection(harness, monkeypatch, en
 
     def assert_locked():
         script = '''
-import fcntl,hashlib,os,sys,tempfile
+import fcntl,sys
 from pathlib import Path
-key=str(Path(sys.argv[1]).resolve())
-p=Path(tempfile.gettempdir())/('harness-telemetry-'+hashlib.sha256(os.fsencode(key)).hexdigest()+'.lock')
+p=Path(sys.argv[1])
 with p.open('r+b') as stream:
     try:
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -231,7 +230,7 @@ with p.open('r+b') as stream:
         raise SystemExit(0)
 raise SystemExit(9)
 '''
-        result = subprocess.run([sys.executable, '-c', script, str(harness)],
+        result = subprocess.run([sys.executable, '-c', script, str(lock_path(harness))],
                                 capture_output=True, text=True, check=False, timeout=15)
         assert result.returncode == 0, result.stderr
         probes.append(True)
@@ -336,10 +335,9 @@ def review_import_fixture(root, family):
 
 def assert_review_owner(root):
     script = '''
-import fcntl,hashlib,os,sys,tempfile
+import fcntl,sys
 from pathlib import Path
-key=str(Path(sys.argv[1]).resolve())
-p=Path(tempfile.gettempdir())/('harness-telemetry-'+hashlib.sha256(os.fsencode(key)).hexdigest()+'.lock')
+p=Path(sys.argv[1])
 with p.open('r+b') as stream:
     try:
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -347,7 +345,7 @@ with p.open('r+b') as stream:
         raise SystemExit(7)
 raise SystemExit(0)
 '''
-    result = subprocess.run([sys.executable, '-c', script, str(root)],
+    result = subprocess.run([sys.executable, '-c', script, str(lock_path(root))],
                             capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 7, f'review owner released: exit={result.returncode}, stderr={result.stderr}'
 
@@ -414,10 +412,9 @@ def test_review_import_refuses_unowned_facts(harness, monkeypatch, capsys, famil
 
         def compete(*args, **kwargs):
             script = '''
-import fcntl,hashlib,os,sys,tempfile
+import fcntl,sys
 from pathlib import Path
-key=str(Path(sys.argv[1]).resolve())
-p=Path(tempfile.gettempdir())/('harness-telemetry-'+hashlib.sha256(os.fsencode(key)).hexdigest()+'.lock')
+p=Path(sys.argv[1])
 with p.open('r+b') as stream:
     try:
         fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -425,7 +422,7 @@ with p.open('r+b') as stream:
         raise SystemExit(7)
 raise SystemExit(0)
 '''
-            probe = subprocess.run([sys.executable, '-c', script, str(harness)],
+            probe = subprocess.run([sys.executable, '-c', script, str(lock_path(harness))],
                                    capture_output=True, text=True, check=False, timeout=15)
             assert probe.returncode in {0, 7}, probe.stderr
             if probe.returncode == 0:
@@ -1199,7 +1196,7 @@ else:
 import fcntl, os, yaml
 from pathlib import Path
 from harness import transaction
-from harness.telemetry_lock import telemetry_lock
+from harness.telemetry_lock import lock_path, telemetry_lock
 root = Path(os.environ['FIXTURE_ROOT'])
 signals = Path(os.environ['SIGNALS'])
 real_flock = fcntl.flock
@@ -1845,3 +1842,61 @@ def test_legacy_migrate_owner_failure_policy(tmp_path, monkeypatch, capsys, fail
         assert 'PUBLICATION_LOCK_TEARDOWN_FAILED: command completed' not in output.err
         assert yaml.safe_load((root / 'current-task.yaml').read_text())['task']['id'] == 'TASK-001'
         assert {'acquire': 'LEGACY_ACQUIRE_TEST_FAILURE', 'recover': 'TRANSACTION_RECOVERY_BLOCKED', 'binding': 'test-scope-audit.yaml'}[failure] in output.err
+
+
+def test_telemetry_lock_uses_private_0700_directory_and_rejects_symlinks(
+    tmp_path, monkeypatch
+):
+    import stat
+    import tempfile
+
+    from harness import telemetry_lock as tl
+
+    repo_harness = tmp_path / "repo" / ".harness"
+    repo_harness.mkdir(parents=True)
+
+    monkeypatch.delenv("HARNESS_LOCK_DIR", raising=False)
+    default_lock = tl.lock_path(repo_harness)
+    assert default_lock.parent.resolve() != Path(tempfile.gettempdir()).resolve()
+    with tl.telemetry_lock(repo_harness):
+        info = default_lock.parent.lstat()
+        assert stat.S_ISDIR(info.st_mode)
+        assert not stat.S_ISLNK(info.st_mode)
+        assert stat.S_IMODE(info.st_mode) == 0o700
+        if hasattr(os, "geteuid"):
+            assert info.st_uid == os.geteuid()
+
+    custom_dir = tmp_path / "custom-locks"
+    custom_dir.mkdir(mode=0o755)
+    custom_dir.chmod(0o755)
+    monkeypatch.setenv("HARNESS_LOCK_DIR", str(custom_dir))
+    with tl.telemetry_lock(repo_harness):
+        assert stat.S_IMODE(custom_dir.lstat().st_mode) == 0o700
+
+    symlink_dir = tmp_path / "symlink-locks"
+    symlink_dir.symlink_to(custom_dir)
+    monkeypatch.setenv("HARNESS_LOCK_DIR", str(symlink_dir))
+    with pytest.raises(OSError):
+        with tl.telemetry_lock(repo_harness):
+            pass
+
+    # FND-003: symlinked ancestor directory or world-writable ancestor must also be rejected
+    symlink_parent = tmp_path / "symlink-parent"
+    real_parent = tmp_path / "real-parent"
+    real_parent.mkdir(mode=0o700)
+    symlink_parent.symlink_to(real_parent)
+    monkeypatch.setenv("HARNESS_LOCK_DIR", str(symlink_parent / "locks"))
+    with pytest.raises(OSError):
+        with tl.telemetry_lock(repo_harness):
+            pass
+
+    world_writable = tmp_path / "world-writable-parent"
+    world_writable.mkdir(mode=0o777)
+    world_writable.chmod(0o777)
+    try:
+        monkeypatch.setenv("HARNESS_LOCK_DIR", str(world_writable / "locks"))
+        with pytest.raises(OSError):
+            with tl.telemetry_lock(repo_harness):
+                pass
+    finally:
+        world_writable.chmod(0o700)

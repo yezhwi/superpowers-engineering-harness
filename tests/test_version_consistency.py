@@ -172,10 +172,10 @@ def test_pyproject_declares_pytest_and_ruff_baseline_and_src_is_lint_clean():
     assert any(dep.startswith("pytest") for dep in dev_deps)
     assert any(dep.startswith("ruff") for dep in dev_deps)
     ruff_lint = config.get("tool", {}).get("ruff", {}).get("lint", {})
-    assert {"E9", "F", "I", "W"} <= set(ruff_lint.get("select", []))
+    assert {"BLE001", "E9", "F", "I", "W"} <= set(ruff_lint.get("select", []))
 
     lint = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "--select", "E9,F,I,W", "src"],
+        [sys.executable, "-m", "ruff", "check", "--select", "BLE001,E9,F,I,W", "src"],
         cwd=REPO,
         capture_output=True,
         text=True,

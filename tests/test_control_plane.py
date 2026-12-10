@@ -1159,3 +1159,84 @@ def test_specifying_admission_checks_only_current_proposed_decisions(tmp_path, c
     else:
         assert result == 0, output.err
         assert yaml.safe_load((h / 'current-task.yaml').read_text())['state'] == 'PLANNED'
+
+
+def test_controlplane_narrows_exceptions_and_propagates_programmer_bugs(
+    tmp_path, monkeypatch, capsys
+):
+    make_repo(tmp_path, state="PLANNED", profile="STANDARD")
+
+    monkeypatch.setattr(
+        quality_gate,
+        "assess_gate",
+        lambda *_a, **_k: (_ for _ in ()).throw(quality_gate.InvalidHarnessState("corrupt-gate")),
+    )
+    assert controlplane.cmd_gate_preflight() == 2
+    assert "GATE_PREFLIGHT_INVALID" in capsys.readouterr().err
+
+    monkeypatch.setattr(
+        quality_gate,
+        "assess_gate",
+        lambda *_a, **_k: (_ for _ in ()).throw(AttributeError("unexpected_preflight_bug")),
+    )
+    with pytest.raises(AttributeError, match="unexpected_preflight_bug"):
+        controlplane.cmd_gate_preflight()
+
+    minimal_file = tmp_path / "minimal.yaml"
+    minimal_file.write_text(
+        yaml.safe_dump({"version": 1, "task": "TASK-001", "checks": {}, "decision": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        controlplane.complexity,
+        "write_minimal_decision",
+        lambda *_a, **_k: (_ for _ in ()).throw(AttributeError("unexpected_minimal_bug")),
+    )
+    with pytest.raises(AttributeError, match="unexpected_minimal_bug"):
+        controlplane.cmd_check_minimal(minimal_file)
+
+    # CPLX-001: preflight uses gate_command_errors() and must NOT mask TypeError bugs
+    monkeypatch.setattr(
+        quality_gate,
+        "assess_gate",
+        lambda *_a, **_k: (_ for _ in ()).throw(TypeError("unexpected_preflight_type_bug")),
+    )
+    with pytest.raises(TypeError, match="unexpected_preflight_type_bug"):
+        controlplane.cmd_gate_preflight()
+
+    # FND-002: deeply nested YAML causing RecursionError returns exit 2 cleanly
+    deep_file = tmp_path / "deep.yaml"
+    deep_file.write_text(("[" * 1200) + ("]" * 1200), encoding="utf-8")
+    capsys.readouterr()
+    assert controlplane.cmd_check_minimal(deep_file) == 2
+    assert "INVALID MINIMAL IMPLEMENTATION" in capsys.readouterr().err
+
+    # FND-001: cmd_finding_transition inner proof() must not wrap AttributeError into ValueError
+    h = tmp_path / ".harness"
+    (h / "findings").mkdir(exist_ok=True)
+    (h / "findings" / "FND-001.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "id": "FND-001",
+                "category": "adversarial",
+                "kind": "failure_scenario",
+                "target": "REQ-001",
+                "scenario": "test",
+                "severity": "major",
+                "status": "REPRODUCING",
+                "attempts": ["step 1"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (h / "evidence").mkdir(exist_ok=True)
+    (h / "evidence" / "red.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        controlplane.evidence_validator,
+        "validate_evidence",
+        lambda *_a, **_k: (_ for _ in ()).throw(AttributeError("unexpected_finding_proof_bug")),
+    )
+    with pytest.raises(AttributeError, match="unexpected_finding_proof_bug"):
+        controlplane.cmd_finding_transition(
+            "FND-001", "CONFIRMED", test="tests/test_x.py::test_x", evidence="red.json"
+        )
