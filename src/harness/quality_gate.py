@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from .blockers import RECOVERY_POLICY, GateBlocker, blocker_document
 from .context.telemetry import instrument
@@ -248,13 +248,11 @@ def validate_schema(document: object, schema_name: str, source: Path) -> None:
 
     schema_path = SCHEMAS_DIR / schema_name
     try:
-        from .schema_resources import read_schema
+        from .schema_resources import validate_resource
 
-        schema = read_schema(schema_name)
+        validate_resource(schema_name, document)
     except (OSError, json.JSONDecodeError, ContextBuildError) as exc:
         raise InvalidHarnessState(f"cannot load {schema_path}: {exc}") from exc
-    try:
-        validate(document, schema)
     except ValidationError as exc:
         location = ".".join(str(part) for part in exc.absolute_path) or "$"
         raise InvalidHarnessState(
@@ -367,6 +365,13 @@ def _validate_finding_proofs(harness_dir, findings, impact, head, current_worksp
 
     for finding in findings:
         state = finding["status"]
+        if "proof_maintenance" in finding and (
+            finding.get("category") != "adversarial"
+            or state not in {"VERIFIED", "CLOSED"}
+        ):
+            raise InvalidHarnessState(
+                f"{finding['id']} proof_maintenance requires VERIFIED/CLOSED adversarial Finding"
+            )
         if finding.get("category") == "alignment":
             continue  # Audit only: current alignment drift is assessed separately.
         if finding.get("category") == "diagnosability":
@@ -395,6 +400,33 @@ def _validate_finding_proofs(harness_dir, findings, impact, head, current_worksp
                         f"{finding['id']} compliance evidence invalid: {exc}"
                     ) from exc
             continue
+        if "proof_maintenance" in finding:
+            if state not in {"VERIFIED", "CLOSED"}:
+                raise InvalidHarnessState(
+                    f"{finding['id']} maintenance proof invalid for status {state}"
+                )
+            try:
+                from .proof_history import ProofHistoryError
+                from .proof_maintenance import validate_terminal_proof
+
+                validate_terminal_proof(
+                    harness_dir,
+                    finding,
+                    impact,
+                    current_head=head,
+                    current_workspace=current_workspace,
+                )
+            except (
+                OSError,
+                json.JSONDecodeError,
+                ProofHistoryError,
+                EvidenceValidationError,
+                EvidenceReferenceError,
+            ) as exc:
+                raise InvalidHarnessState(
+                    f"{finding['id']} maintained proof invalid: {exc}"
+                ) from exc
+            continue
         if state in {"CONFIRMED", "FIXING", "FIXED", "VERIFIED", "CLOSED"}:
             finding_proof(
                 finding,
@@ -413,7 +445,10 @@ def _validate_finding_proofs(harness_dir, findings, impact, head, current_worksp
             )
         if state in {"VERIFIED", "CLOSED"}:
             try:
-                from .finding_closure import closure_proof_kind, validate_persisted_batch_closure
+                from .finding_closure import (
+                    closure_proof_kind,
+                    validate_persisted_batch_closure,
+                )
                 if closure_proof_kind(finding) == 'batch':
                     validate_persisted_batch_closure(harness_dir, finding, impact,
                                                      current_head=head, current_workspace=current_workspace)
@@ -723,10 +758,11 @@ def _evaluate_gate(
     if workspace is None:
         head = head if head is not None else git_head()
         try:
-            current_workspace = snapshot().fingerprint
+            current_snapshot = snapshot()
         except WorkspaceError as exc:
             raise InvalidHarnessState(f"cannot fingerprint workspace: {exc}") from exc
-        working_paths = None
+        current_workspace = current_snapshot.fingerprint
+        working_paths = getattr(current_snapshot, "changed_paths", None)
     else:
         head = workspace.head
         current_workspace = workspace.fingerprint
@@ -982,7 +1018,6 @@ def _evaluate_gate(
     # evidence file that exists, ran successfully, and matches HEAD.
     req_cfg = gate_cfg.get("requirements", {})
     if req_cfg.get("must_verified", True):
-        evidence_dir = harness_dir / "evidence"
         for req in requirements_doc.get("requirements", []):
             if req.get("priority") != "must":
                 continue
@@ -1440,7 +1475,7 @@ def _write_back_locked(harness_dir: Path, assessment: GateAssessment):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Deterministic quality gate")
     parser.add_argument("--harness-dir", default=".harness")
-    args = parser.parse_args(argv)
+    parser.parse_args(argv)
 
     print("DEPRECATED: use harness gate", file=sys.stderr)
     return 2

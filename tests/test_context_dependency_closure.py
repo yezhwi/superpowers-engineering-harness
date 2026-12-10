@@ -206,3 +206,19 @@ def test_explicit_adapter_exception_requires_reason(tmp_path):
         allowed={"adapter"},
         adapters={"adapter": "native boundary"},
     )
+
+
+def test_proof_maintenance_and_plan_v3_modules_are_reviewed_code_not_adapters():
+    from harness.context.dependency_closure import ADAPTERS, ALLOWED
+
+    reviewed = {
+        "plan_lifecycle_publication",
+        "plan_surface_append",
+        "plan_surface_publication",
+        "plan_versioning",
+        "proof_history",
+        "proof_maintenance",
+    }
+    assert reviewed <= ALLOWED
+    assert not (reviewed & set(ADAPTERS))
+    assert "publication_owned_directory" in ADAPTERS

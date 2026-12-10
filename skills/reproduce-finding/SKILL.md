@@ -168,6 +168,46 @@ Then archive: `status: CLOSED`.
 
 Any regression failure → `status: FIXING`, iterate on the fix.
 
+### 5a. Explicit Terminal Proof Maintenance (only when authorized)
+
+Only when the current task is in `IMPLEMENTING`, `VERIFYING`, or `REVIEWING`
+and an `adversarial` Finding in `VERIFIED` or `CLOSED` needs fresh current
+GREEN/closure proof after later commits or workspace edits (never for archived,
+cross-task, non-adversarial, or `BLOCKED`/`GATING`/`CONVERGED`/`DONE` tasks):
+
+```bash
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<why proof is maintained>" --dry-run --json
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<why proof is maintained>" --apply --operation-id <32hex> \
+  --plan-hash <sha256> --decision DEC-nnn
+```
+
+- `--dry-run` performs zero writes and never creates `.harness/proof-maintenance`.
+- `--apply` requires a user-selected `ACCEPTED` Decision binding the exact preview
+  hash, raw nonempty `--reason`, current exact GREEN, current closure (single or
+  2–64 batch), current `impact.required_tests`, and whole regression test file SHA-256.
+  Never auto-propose or auto-accept a maintenance Decision on the user's behalf.
+- Events live in `.harness/proof-maintenance/<operation_id>.json`
+  (`finding-proof-maintenance-event.schema.json`) and are never scanned as
+  `.harness/evidence/*.json`; Context reads only exact Finding-referenced events.
+- Source registration is local operator-reviewed provenance (not cryptographic
+  attestation); read-only Git ancestry allows `origin_head == current_head`
+  (non-strict ancestry) and rejects unresolved/non-ancestor commits
+  (`PROOF_ORIGIN_NOT_ANCESTOR`, `PROOF_ORIGIN_UNRESOLVED`).
+- No single/batch format migration; status, `confirmed_at`, and `verified_at` stay
+  unchanged; existing Finding-level `critical` related approval remains separate
+  and un-inferred.
+- Budgets: Finding <= 1 MiB, single event <= 4 MiB, max 64 events, deduplicated
+  history <= 32 MiB (`PROOF_PAYLOAD_LIMIT`, `PROOF_HISTORY_LIMIT`); existing batch
+  limits (2–64 receipts, <= 4 MiB each, <= 16 MiB total) are unchanged.
+- Latest-operation retry with identical canonical inputs is idempotent
+  (`PROOF_MAINTENANCE_COMMITTED`) while rejecting drift
+  (`PROOF_MAINTENANCE_OPERATION_CONFLICT`, `PROOF_DIRECTORY_PRECONDITION_CHANGED`).
+- First-time `.harness/proof-maintenance` creation uses v4 owned no-follow mkdir
+  inside the same publication transaction with abort-only identity/namespace
+  recovery preserving unknown objects.
+
 ### 6. Reject (only with proof of impossibility)
 
 If you can articulate why the violation cannot occur (existing guard proven by

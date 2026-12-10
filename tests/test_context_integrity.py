@@ -533,3 +533,129 @@ def test_validation_does_not_mutate_supplied_document(harness):
     original = copy.deepcopy(document)
     validate(harness, document)
     assert document == original
+
+
+def test_maintained_finding_context_tracks_exact_event_and_rejects_evidence_smuggling(
+    tmp_path, monkeypatch
+):
+    import yaml
+    from test_quality_gate import _maintained_cross_head_finding
+
+    h, finding, _, _ = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
+    # Complete minimal canonical docs needed by STANDARD Context build.
+    (h / "gate.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "gate": {
+                    "architecture": {"mode": "off"},
+                    "requirements": {"must_verified": True, "uncovered_allowed": 0},
+                    "invariants": {"minor_verified": False},
+                    "verification": {"build": "required", "unit_test": "required", "integration_test": "optional"},
+                    "findings": {"critical_allowed": 0, "major_allowed": 0},
+                    "regression": {"confirmed_finding_without_test": 0},
+                    "convergence": {"max_iterations": 5},
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    (h / "requirements.yaml").write_text("requirements: []\n", encoding="utf-8")
+    (h / "invariants.yaml").write_text("invariants: []\n", encoding="utf-8")
+    alignment_doc = test_context_builder._frozen_alignment("TASK-050")
+    write_yaml(h / "alignment.yaml", alignment_doc)
+    write_yaml(
+        h / "alignment-freeze.yaml",
+        {
+            "version": 2,
+            "task_id": "TASK-050",
+            "contract_hash": alignment_doc["freeze"]["contract_hash"],
+            "architecture_mode": "off",
+            "architecture_fingerprint": None,
+            "declared_modules": [],
+            "decision_selections": {},
+            "boundary_refs": {"interface": [], "permission": [], "persistence": []},
+            "frozen_at": "2026-11-02T00:00:00+00:00",
+        },
+    )
+
+    # Drop an unreferenced orphan event in proof-maintenance/ to verify no directory scan.
+    orphan = h / "proof-maintenance" / ("f" * 32 + ".json")
+    orphan.write_text('{"orphan": true}', encoding="utf-8")
+    monkeypatch.chdir(h.parent)
+
+    event_ref = finding["proof_maintenance"]["events"][0]["ref"]
+    document = build(h)
+    assert event_ref in document["generated_from"]["files"]
+    assert f"proof-maintenance/{'f' * 32}.json" not in document["generated_from"]["files"]
+    assert event_ref in document["references"]
+    assert "finding-proof-maintenance-event.schema.json" in document["generated_from"]["schema_resources"]
+    assert validate(h, document)["freshness"]
+
+    from harness.context.integrity import build_context
+
+    compact = build_context(h, mode="compact")
+    assert event_ref in compact["generated_from"]["files"]
+    assert validate(h, compact)["freshness"]
+
+    # Mutating the referenced event stales Context.
+    event_path = h / event_ref
+    original_bytes = event_path.read_bytes()
+    event_path.write_bytes(original_bytes + b" ")
+    with pytest.raises(ContextBuildError, match="CONTEXT_STALE"):
+        validate(h, document)
+    event_path.write_bytes(original_bytes)
+
+    # Misplacing a maintenance event JSON into evidence/ must fail schema validation.
+    (h / "evidence/misplaced-event.json").write_bytes(original_bytes)
+    with pytest.raises(ContextBuildError, match="CONTEXT_SCHEMA_INVALID"):
+        build(h)
+    (h / "evidence/misplaced-event.json").unlink()
+
+    # Tampering event digest in finding.proof_maintenance.events must fail Context build.
+    finding_path = h / "findings/FND-001.yaml"
+    original_finding_bytes = finding_path.read_bytes()
+    tampered_finding = yaml.safe_load(original_finding_bytes)
+    tampered_finding["proof_maintenance"]["events"][0]["sha256"] = "sha256:" + "0" * 64
+    finding_path.write_text(yaml.safe_dump(tampered_finding, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ContextBuildError, match="CONTEXT_SCHEMA_INVALID"):
+        build(h)
+    finding_path.write_bytes(original_finding_bytes)
+
+    # Replacing proof-maintenance/<op>.json with a symlink must fail closed.
+    outside_copy = h.parent / "src/app_event_copy.json"
+    outside_copy.write_bytes(original_bytes)
+    event_path.unlink()
+    event_path.symlink_to(outside_copy)
+    with pytest.raises(ContextBuildError):
+        build(h)
+    event_path.unlink()
+    outside_copy.unlink()
+    event_path.write_bytes(original_bytes)
+
+    # Injecting proof_maintenance onto a non-adversarial Finding must fail Context build.
+    diag_path = h / "findings/FND-002.yaml"
+    diag_path.write_text(
+        yaml.safe_dump(
+            {
+                "id": "FND-002",
+                "category": "diagnosability",
+                "kind": "requirement_violation",
+                "target": "REQ-001",
+                "severity": "minor",
+                "status": "PROPOSED",
+                "scenario": "smuggle maintenance ref via diagnosability finding",
+                "reason_code": "MISSING_CORRELATION_KEY",
+                "location": {"file": "src/app.py", "line": 1},
+                "compliance": {
+                    "evidence_kind": "static_compliance",
+                    "required_checks": ["business_keys"],
+                },
+                "proof_maintenance": tampered_finding["proof_maintenance"],
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ContextBuildError, match="CONTEXT_SCHEMA_INVALID"):
+        build(h)

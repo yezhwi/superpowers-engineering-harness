@@ -11,7 +11,7 @@
     "topic": {"type": "string", "minLength": 1},
     "question": {"type": "string", "minLength": 1},
     "context": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
-    "options": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["id", "description"], "properties": {"id": {"type": "string", "minLength": 1}, "description": {"type": "string", "minLength": 1}, "test_scope_authorization": {"$ref": "#/definitions/testScopeAuthorization"}, "storage_authorization": {"$ref": "#/definitions/storageAuthorization"}}, "additionalProperties": false}},
+    "options": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["id", "description"], "properties": {"id": {"type": "string", "minLength": 1}, "description": {"type": "string", "minLength": 1}, "test_scope_authorization": {"$ref": "#/definitions/testScopeAuthorization"}, "storage_authorization": {"$ref": "#/definitions/storageAuthorization"}, "plan_surface_authorization": {"$ref": "#/definitions/planSurfaceAuthorization"}, "proof_maintenance_authorization": {"$ref": "#/definitions/proofMaintenanceAuthorization"}}, "additionalProperties": false, "allOf": [{"if": {"required": ["plan_surface_authorization"]}, "then": {"not": {"anyOf": [{"required": ["test_scope_authorization"]}, {"required": ["storage_authorization"]}]}}}, {"if": {"required": ["proof_maintenance_authorization"]}, "then": {"not": {"anyOf": [{"required": ["test_scope_authorization"]}, {"required": ["storage_authorization"]}, {"required": ["plan_surface_authorization"]}]}}}]}},
     "recommendation": {"type": "object", "required": ["option", "reasons", "tradeoffs"], "properties": {"option": {"type": "string", "minLength": 1}, "reasons": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "tradeoffs": {"type": "array", "items": {"type": "string", "minLength": 1}}}, "additionalProperties": false},
     "selected": {"type": ["null", "object"], "properties": {"option": {"type": "string", "minLength": 1}, "source": {"enum": ["accepted_recommendation", "user_override"]}, "decided_by": {"const": "user"}}, "required": ["option", "source", "decided_by"], "additionalProperties": false},
     "decision_reason": {"type": "array", "items": {"type": "string", "minLength": 1}},
@@ -26,6 +26,121 @@
   },
   "additionalProperties": false,
   "definitions": {
+    "proofMaintenanceDigest": {"type": "string", "maxLength": 71, "pattern": "^sha256:[0-9a-f]{64}$"},
+    "proofMaintenanceId": {"type": "string", "maxLength": 32, "pattern": "^[0-9a-f]{32}$"},
+    "proofMaintenanceHead": {"type": "string", "anyOf": [{"maxLength": 40, "pattern": "^[0-9a-f]{40}$"}, {"maxLength": 64, "pattern": "^[0-9a-f]{64}$"}]},
+    "proofMaintenanceReceiptName": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\\\r\\n\\u0000]+$", "not": {"anyOf": [{"enum": [".", ".."]}, {"pattern": "[\\r\\n]"}]}},
+    "proofMaintenanceReceipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ref", "sha256", "head", "workspace"],
+      "properties": {
+        "ref": {"$ref": "#/definitions/proofMaintenanceReceiptName"},
+        "sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "head": {"$ref": "#/definitions/proofMaintenanceHead"},
+        "workspace": {"$ref": "#/definitions/proofMaintenanceDigest"}
+      }
+    },
+    "proofMaintenanceRegisteredReceipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["ref", "sha256", "head", "workspace", "expected_success", "subject", "test", "execution_sha256"],
+      "properties": {
+        "ref": {"$ref": "#/definitions/proofMaintenanceReceiptName"},
+        "sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "head": {"$ref": "#/definitions/proofMaintenanceHead"},
+        "workspace": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "expected_success": {"type": "boolean"},
+        "subject": {"anyOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["kind", "id"], "properties": {"kind": {"const": "finding"}, "id": {"type": "string", "pattern": "^FND-[0-9]+$", "not": {"pattern": "[\\r\\n]"}}}}]},
+        "test": {"type": ["string", "null"], "minLength": 1},
+        "execution_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"}
+      }
+    },
+    "proofMaintenanceReceipts": {"type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": {"$ref": "#/definitions/proofMaintenanceReceipt"}},
+    "proofMaintenanceDirectoryBefore": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["state"], "properties": {"state": {"const": "absent"}}},
+        {"type": "object", "additionalProperties": false, "required": ["state", "device", "inode"], "properties": {"state": {"const": "existing"}, "device": {"type": "integer", "minimum": 0}, "inode": {"type": "integer", "minimum": 1}}}
+      ]
+    },
+    "proofMaintenancePreview": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "operation_id", "task_id", "finding_id", "finding_status", "before_finding_sha256", "immutable_finding_sha256", "origin", "prior_events", "registered_receipts", "old_green", "new_green", "proof_kind", "old_closure", "new_closure", "target_head", "target_workspace", "directory_before", "required_tests", "required_tests_sha256", "regression_test", "regression_file_sha256", "previous_regression_file_sha256", "reason", "source_review"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "operation_id": {"$ref": "#/definitions/proofMaintenanceId"},
+        "task_id": {"type": "string", "pattern": "^TASK-[0-9]+$", "not": {"pattern": "[\\r\\n]"}},
+        "finding_id": {"type": "string", "pattern": "^FND-[0-9]+$", "not": {"pattern": "[\\r\\n]"}},
+        "finding_status": {"enum": ["VERIFIED", "CLOSED"]},
+        "before_finding_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "immutable_finding_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "origin": {"type": "object", "additionalProperties": false, "required": ["operation_id", "finding_sha256"], "properties": {"operation_id": {"$ref": "#/definitions/proofMaintenanceId"}, "finding_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"}}},
+        "prior_events": {"type": "array", "maxItems": 64, "uniqueItems": true, "items": {"type": "object", "additionalProperties": false, "required": ["ref", "sha256"], "properties": {"ref": {"type": "string", "maxLength": 55, "pattern": "^proof-maintenance/[0-9a-f]{32}\\.json$"}, "sha256": {"$ref": "#/definitions/proofMaintenanceDigest"}}}},
+        "registered_receipts": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/definitions/proofMaintenanceRegisteredReceipt"}},
+        "old_green": {"$ref": "#/definitions/proofMaintenanceReceipt"},
+        "new_green": {"$ref": "#/definitions/proofMaintenanceReceipt"},
+        "proof_kind": {"enum": ["single", "batch"]},
+        "old_closure": {"$ref": "#/definitions/proofMaintenanceReceipts"},
+        "new_closure": {"$ref": "#/definitions/proofMaintenanceReceipts"},
+        "target_head": {"$ref": "#/definitions/proofMaintenanceHead"},
+        "target_workspace": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "directory_before": {"$ref": "#/definitions/proofMaintenanceDirectoryBefore"},
+        "required_tests": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1, "pattern": "\\S"}},
+        "required_tests_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "regression_test": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "regression_file_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"},
+        "previous_regression_file_sha256": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/proofMaintenanceDigest"}]},
+        "reason": {"type": "string", "minLength": 1, "pattern": "\\S"},
+        "source_review": {"type": "object", "additionalProperties": false, "required": ["legacy_sources_and_scenario_confirmed", "current_test_scenario_confirmed"], "properties": {"legacy_sources_and_scenario_confirmed": {"type": "boolean", "const": true}, "current_test_scenario_confirmed": {"type": "boolean", "const": true}}}
+      },
+      "allOf": [{"if": {"properties": {"proof_kind": {"const": "single"}}, "required": ["proof_kind"]}, "then": {"properties": {"old_closure": {"maxItems": 1}, "new_closure": {"maxItems": 1}}}, "else": {"properties": {"old_closure": {"minItems": 2}, "new_closure": {"minItems": 2}}}}]
+    },
+    "proofMaintenanceAuthorization": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "operation", "preview", "preview_sha256"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "operation": {"const": "MAINTAIN_TERMINAL_PROOF"},
+        "preview": {"$ref": "#/definitions/proofMaintenancePreview"},
+        "preview_sha256": {"$ref": "#/definitions/proofMaintenanceDigest"}
+      }
+    },
+    "planSurfaceHash": {"type": "string", "maxLength": 71, "pattern": "^sha256:[a-f0-9]{64}$"},
+    "planSurfaceSource": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sha256", "device", "inode"],
+      "properties": {
+        "sha256": {"$ref": "#/definitions/planSurfaceHash"},
+        "device": {"type": "integer", "minimum": 0},
+        "inode": {"type": "integer", "minimum": 1}
+      }
+    },
+    "planSurfacePreview": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "task_id", "item_id", "harness_identity", "task_source", "plan_source", "execution_source", "plan_fingerprint", "execution_version", "sequence", "append_surfaces", "reason"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "task_id": {"type": "string", "pattern": "^TASK-[0-9]+$", "not": {"pattern": "[\\r\\n]"}},
+        "item_id": {"type": "string", "pattern": "^P-[0-9]+$", "not": {"pattern": "[\\r\\n]"}},
+        "harness_identity": {"type": "array", "minItems": 2, "maxItems": 2, "additionalItems": false, "items": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 1}]},
+        "task_source": {"$ref": "#/definitions/planSurfaceSource"},
+        "plan_source": {"$ref": "#/definitions/planSurfaceSource"},
+        "execution_source": {"$ref": "#/definitions/planSurfaceSource"},
+        "plan_fingerprint": {"$ref": "#/definitions/planSurfaceHash"},
+        "execution_version": {"type": "integer", "enum": [2, 3]},
+        "sequence": {"type": "integer", "minimum": 1},
+        "append_surfaces": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "reason": {"type": "string", "minLength": 1, "pattern": "\\S"}
+      }
+    },
+    "planSurfaceAuthorization": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "operation", "preview", "preview_sha256"],
+      "properties": {
+        "version": {"type": "integer", "const": 1},
+        "operation": {"const": "APPEND_SURFACES"},
+        "preview": {"$ref": "#/definitions/planSurfacePreview"},
+        "preview_sha256": {"$ref": "#/definitions/planSurfaceHash"}
+      }
+    },
     "hash": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
     "storageAuthorization": {
       "type": "object", "additionalProperties": false,

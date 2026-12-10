@@ -13,17 +13,50 @@ import json
 import os
 import re
 import sys
-
 from pathlib import Path
-from harness import controlplane
-from harness.collect_evidence import VALID_TYPES
-from harness.init import InitResult, init_current_repository
+
 from harness.repository import RepositoryNotFoundError, find_git_root
+
+_VALID_EVIDENCE_TYPES = (
+    "build",
+    "contract_test",
+    "custom",
+    "integration_test",
+    "lint",
+    "review",
+    "security",
+    "typecheck",
+    "unit_test",
+)
+_REPORTED_TRIGGERS = (
+    "SYMBOL_UNRESOLVED",
+    "REQUIREMENT_UNMAPPED",
+    "CROSS_MODULE_DEPENDENCY",
+    "API_OR_CONFIG_CHANGE",
+    "INSUFFICIENT_CONTEXT",
+)
+
+
+def _controlplane():
+    from harness import controlplane
+
+    return controlplane
+
+
+def __getattr__(name: str):
+    if name == "controlplane":
+        return _controlplane()
+    if name == "VALID_TYPES":
+        from harness.collect_evidence import VALID_TYPES
+
+        return VALID_TYPES
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _storage_input(path):
     """Bounded no-follow JSON input; never echo source contents or locations."""
     from harness import source_access
+
     from .storage import StorageError
 
     def unique(items):
@@ -42,7 +75,7 @@ def _storage_input(path):
         raw = source_access.read_regular_snapshot_beneath(path, Path(path.anchor), max_bytes=16 * 1024 * 1024)
         value = json.loads(raw.content, object_pairs_hook=unique, parse_constant=invalid_constant)
         if not isinstance(value, dict):
-            raise ValueError('input must be object')
+            raise TypeError('input must be object')
         return value
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError) as error:
         raise StorageError('STORE_PLAN_STALE') from error
@@ -91,7 +124,13 @@ def _storage_partial_report(plan, error):
 
 
 def _storage_migrate(args):
-    from .storage import StorageError, StorageRequest, admit_storage, apply_operation, plan_operation
+    from .storage import (
+        StorageError,
+        StorageRequest,
+        admit_storage,
+        apply_operation,
+        plan_operation,
+    )
 
     with admit_storage(Path.cwd() / '.harness'):
         if args.storage_apply:
@@ -160,7 +199,7 @@ class _PruneArgumentParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> None:
         del message
-        raise SystemExit(controlplane.render_task_prune_refusal("INVALID_ARGUMENTS"))
+        raise SystemExit(_controlplane().render_task_prune_refusal("INVALID_ARGUMENTS"))
 
 
 def _task_prune(argv: list[str]) -> int:
@@ -173,16 +212,16 @@ def _task_prune(argv: list[str]) -> int:
     try:
         os.chdir(find_git_root(Path.cwd()))
     except (RepositoryNotFoundError, OSError):
-        return controlplane.render_task_prune_refusal("REPOSITORY_NOT_FOUND")
+        return _controlplane().render_task_prune_refusal("REPOSITORY_NOT_FOUND")
     from .storage.layout import require_layout_admission
     from .telemetry_lock import telemetry_lock
 
     with telemetry_lock(Path(".harness")):
         require_layout_admission(Path(".harness"))
-        return controlplane.cmd_task_prune(args.apply, args.plan_id)
+        return _controlplane().cmd_task_prune(args.apply, args.plan_id)
 
 
-def _render(result: InitResult) -> str:
+def _render(result) -> str:
     lines = [f"Harness initialized at {result.harness_dir}"]
     if result.created:
         lines.append("Created:")
@@ -232,8 +271,8 @@ def _main(argv=None) -> int:
                 skills_package=options.skills_package[0] if options.skills_package else None,
                 probe_launcher=options.probe_launcher[0] if options.probe_launcher else None,
             )
-            return controlplane.cmd_evidence_plan(True, preflight_request=request)
-        return controlplane.cmd_evidence_plan(options.json_output)
+            return _controlplane().cmd_evidence_plan(True, preflight_request=request)
+        return _controlplane().cmd_evidence_plan(options.json_output)
     legacy_evidence = bool(
         argv
         and argv[0] == "evidence"
@@ -276,6 +315,13 @@ def _main(argv=None) -> int:
     p_plan_status = plan_sub.add_parser("status", help="report read-only plan status")
     p_plan_status.add_argument("--json", dest="plan_json", action="store_true")
     p_plan_status.add_argument("--verbose", dest="plan_verbose", action="store_true")
+    p_plan_append = plan_sub.add_parser("append-surfaces", help="read-only preview of an active item's surface append")
+    p_plan_append.add_argument("item_id")
+    p_plan_append.add_argument("--surface", action="append", required=True)
+    p_plan_append.add_argument("--reason", required=True)
+    p_plan_append.add_argument("--decision", dest="decision_id")
+    p_plan_append.add_argument("--dry-run", action="store_true", required=True)
+    p_plan_append.add_argument("--json", dest="plan_json", action="store_true")
     p_plan_sync = plan_sub.add_parser(
         "sync-markdown", help="project canonical Plan state into explicit Markdown"
     )
@@ -359,9 +405,8 @@ def _main(argv=None) -> int:
                                ("explain", "explain the validated saved selection")):
         context_read = context_sub.add_parser(command, help=help_text)
         context_read.add_argument("--json", dest="context_json", action="store_true", default=argparse.SUPPRESS)
-    from .context.escalation import REPORTED_TRIGGERS
     context_expand = context_sub.add_parser("expand", help="report a task-bound Context expansion")
-    context_expand.add_argument("--trigger", choices=REPORTED_TRIGGERS, required=True)
+    context_expand.add_argument("--trigger", choices=_REPORTED_TRIGGERS, required=True)
     context_expand.add_argument("--reason", required=True)
     context_expand.add_argument("--json", dest="context_json", action="store_true", default=argparse.SUPPRESS)
     p_trans = sub.add_parser(
@@ -410,7 +455,7 @@ def _main(argv=None) -> int:
     p_batches = review_sub.add_parser("batches", help="select failed and affected verification batches")
     p_batches.add_argument("--file", required=True, dest="source_file")
     p_ev = sub.add_parser("evidence", help="run/attach HEAD-bound evidence, or inspect with evidence plan --json")
-    p_ev.add_argument("--type", required=True, choices=sorted(VALID_TYPES))
+    p_ev.add_argument("--type", required=True, choices=_VALID_EVIDENCE_TYPES)
     p_ev.add_argument("--scope", default="related")
     p_ev.add_argument("--command", required=True, dest="evidence_command")
     p_ev.add_argument("--finding")
@@ -603,6 +648,21 @@ def _main(argv=None) -> int:
     p_refresh = f_sub.add_parser("refresh-proof", help="refresh FIXED proof without advancing lifecycle")
     p_refresh.add_argument("id")
     p_refresh.add_argument("--evidence", required=True)
+    p_maintain = f_sub.add_parser(
+        "maintain-proof",
+        help="preview or apply explicit terminal adversarial Finding proof maintenance",
+    )
+    p_maintain.add_argument("id")
+    p_maintain.add_argument("--green", required=True)
+    p_maintain.add_argument("--evidence", action="append", required=True)
+    p_maintain.add_argument("--reason", required=True)
+    maintenance_mode = p_maintain.add_mutually_exclusive_group(required=True)
+    maintenance_mode.add_argument("--dry-run", action="store_true")
+    maintenance_mode.add_argument("--apply", action="store_true")
+    p_maintain.add_argument("--json", action="store_true")
+    p_maintain.add_argument("--operation-id")
+    p_maintain.add_argument("--plan-hash")
+    p_maintain.add_argument("--decision")
     p_fr = f_sub.add_parser("resume-review")
     p_fr.add_argument("id")
     p_req = sub.add_parser("requirement")
@@ -657,6 +717,20 @@ def _main(argv=None) -> int:
     sub.add_parser("converge", help="deterministic convergence decision")
 
     args = parser.parse_args(argv)
+    if args.subcommand == "finding" and args.finding_command == "maintain-proof":
+        authority_pairs = (
+            ("--operation-id", args.operation_id),
+            ("--plan-hash", args.plan_hash),
+            ("--decision", args.decision),
+        )
+        if args.apply:
+            missing = [flag for flag, value in authority_pairs if not value]
+            if missing:
+                p_maintain.error("arguments required with --apply: " + " ".join(missing))
+        else:
+            supplied = [flag for flag, value in authority_pairs if value is not None]
+            if supplied:
+                p_maintain.error("authority arguments require --apply: " + " ".join(supplied))
     if args.subcommand == "context" and args.context_command and args.context_mode:
         parser.error("Context mode flags apply only to generation")
     if args.subcommand == "plan" and args.plan_command == "reconcile":
@@ -709,6 +783,7 @@ def _main(argv=None) -> int:
 
     if args.subcommand == "storage":
         from dataclasses import asdict
+
         from .storage import inspect_layout, recover_operation
 
         if args.storage_command == 'prune':
@@ -725,8 +800,22 @@ def _main(argv=None) -> int:
             return output_code
         return _storage_output(_storage_migrate(args))
     if args.subcommand == "explain":
-        return controlplane.cmd_explain(args.code)
+        loaded = sys.modules.get("harness.controlplane")
+        if loaded is not None:
+            return loaded.cmd_explain(args.code)
+        from .remediation import explain
+
+        remediation = explain(args.code)
+        if remediation is None:
+            print(f"UNKNOWN_REMEDIATION_CODE: {args.code}", file=sys.stderr)
+            return 2
+        print(f"Code: {remediation.code}")
+        print(f"Why: {remediation.reason}")
+        print(remediation.next_step)
+        return 0
     if args.subcommand == "init":
+        from harness.init import init_current_repository
+
         try:
             result = init_current_repository()
         except RepositoryNotFoundError as exc:
@@ -734,8 +823,11 @@ def _main(argv=None) -> int:
             return 1
         print(_render(result))
         return 0
+    controlplane = _controlplane()
     if args.subcommand == "status":
         return controlplane.cmd_status(Path(args.harness_dir).resolve())
+    if args.subcommand == "plan" and args.plan_command == "append-surfaces":
+        return controlplane.cmd_plan_surface_preview(args)
     if args.subcommand == "plan" and args.plan_command == "status":
         return controlplane.cmd_plan_status(args.plan_json, args.plan_verbose)
     if args.subcommand == "plan" and args.plan_command == "sync-markdown":
@@ -885,6 +977,16 @@ def _main(argv=None) -> int:
             )
         if args.finding_command == "refresh-proof":
             return controlplane.cmd_finding_refresh_proof(args.id, args.evidence)
+        if args.finding_command == "maintain-proof" and args.dry_run:
+            return controlplane.cmd_finding_preview_proof(
+                args.id, args.green, tuple(args.evidence), reason=args.reason, as_json=args.json
+            )
+        if args.finding_command == "maintain-proof" and args.apply:
+            return controlplane.cmd_finding_apply_proof(
+                args.id, args.green, tuple(args.evidence), reason=args.reason,
+                operation_id=args.operation_id, plan_hash=args.plan_hash,
+                decision_id=args.decision, as_json=args.json
+            )
         if args.finding_command == "resume-review":
             return controlplane.cmd_finding_resume_review(args.id)
         parser.print_usage(sys.stderr)
@@ -952,7 +1054,13 @@ def _review_session(path: Path) -> int:
 
 
 def _review_batches(path: Path) -> int:
-    from harness.verification_batch import Batch, BatchPlanError, plan_batches, progress, rerun
+    from harness.verification_batch import (
+        Batch,
+        BatchPlanError,
+        plan_batches,
+        progress,
+        rerun,
+    )
 
     try:
         document = json.loads(path.read_text())

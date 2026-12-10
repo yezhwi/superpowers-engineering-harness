@@ -11,10 +11,10 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from evidence_validator import (
     EvidenceValidationError,
-    validate_evidence,
-    validate_finding_closure_evidence,
     ReuseRequest,
     can_reuse_evidence,
+    validate_evidence,
+    validate_finding_closure_evidence,
 )
 
 HEAD = "a" * 40
@@ -61,6 +61,216 @@ def generic_record(**changes):
     evidence = {**evidence, **changes}
     evidence["test_execution"] = synthetic_execution(evidence.get("covered_tests"), evidence["exit_code"])
     return evidence
+
+
+class ClosureReadProbe(dict):
+    """Policy-unit Finding input; count both supported closure access forms."""
+
+    def __init__(self, severity, approval=None):
+        super().__init__(severity=severity, closure=approval)
+        self.closure_reads = 0
+
+    def get(self, key, default=None):
+        if key == "closure":
+            self.closure_reads += 1
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        if key == "closure":
+            self.closure_reads += 1
+        return super().__getitem__(key)
+
+
+def closure_policy_inputs(kind):
+    targets = [TEST] if kind == "single" else ["tests/a.py", "tests/b.py"]
+    records = [generic_record(covered_tests=[target]) for target in targets]
+    return records, {"impact": {"required_tests": targets}}
+
+
+def call_closure_policy(kind, finding, records, impact):
+    from harness import evidence_validator as domain
+
+    validator = (domain.validate_finding_closure_evidence if kind == "single"
+                 else domain.validate_finding_closure_batch)
+    validator(finding, records[0] if kind == "single" else records, impact,
+              current_head=HEAD, current_workspace=FP)
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+@pytest.mark.parametrize("severity", ["major", "minor"])
+def test_critical_policy_major_never_reads_closure(kind, severity):
+    records, impact = closure_policy_inputs(kind)
+    finding = ClosureReadProbe(severity, approval="not an approval")
+    call_closure_policy(kind, finding, records, impact)
+    assert finding.closure_reads == 0
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+@pytest.mark.parametrize("coverage", ["empty", "missing"])
+def test_closure_policy_coverage_error_precedes_approval(kind, coverage):
+    records, impact = closure_policy_inputs(kind)
+    if coverage == "empty":
+        impact["impact"]["required_tests"] = []
+    else:
+        impact["impact"]["required_tests"].append("tests/uncovered.py")
+    finding = ClosureReadProbe("critical")
+    with pytest.raises(EvidenceValidationError, match="^RELATED_TEST_COVERAGE_MISSING$"):
+        call_closure_policy(kind, finding, records, impact)
+    assert finding.closure_reads == 0
+
+
+def test_single_closure_nonrelated_branch_never_calls_approval(monkeypatch):
+    """Control-flow probe only: full scope remains invalid in real Schema."""
+    from harness import evidence_validator as domain
+
+    records, impact = closure_policy_inputs("single")
+    records[0]["scope"] = "full"
+    finding = ClosureReadProbe("critical")
+    validations = []
+
+    def validate_only(record, **kwargs):
+        validations.append(record)
+        assert kwargs == {"current_head": HEAD, "current_workspace": FP,
+                          "expected_success": True, "require_test_execution": True}
+
+    def reject_approval(*args, **kwargs):
+        pytest.fail("non-related early return invoked approval")
+
+    monkeypatch.setattr(domain, "validate_evidence", validate_only)
+    # Before extraction this name is absent; the same probe runs unchanged
+    # after extraction. This is a GREEN baseline, not a missing-API RED.
+    monkeypatch.setattr(domain, "_require_critical_related_approval", reject_approval, raising=False)
+    call_closure_policy("single", finding, records, impact)
+    assert validations == records
+    assert finding.closure_reads == 0
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+@pytest.mark.parametrize("damage,code", [
+    ("head", "EVIDENCE_HEAD_MISMATCH"),
+    ("workspace", "EVIDENCE_WORKSPACE_STALE"),
+    ("failed", "EVIDENCE_RESULT_MISMATCH"),
+    ("execution", "EVIDENCE_TEST_EXECUTION_INVALID"),
+    ("schema", "EVIDENCE_SCHEMA_INVALID"),
+])
+def test_closure_policy_evidence_error_precedes_approval(kind, damage, code):
+    records, impact = closure_policy_inputs(kind)
+    bad = records[-1]
+    if damage == "head":
+        bad["commit"] = "c" * 40
+    elif damage == "workspace":
+        bad["workspace_fingerprint_after"] = "sha256:" + "c" * 64
+    elif damage == "failed":
+        bad["exit_code"] = 1
+    elif damage == "execution":
+        del bad["test_execution"]
+    else:
+        bad["timestamp"] = None
+    finding = ClosureReadProbe("critical")
+    with pytest.raises(EvidenceValidationError, match="^" + code + "$"):
+        call_closure_policy(kind, finding, records, impact)
+    assert finding.closure_reads == 0
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+def test_closure_policy_missing_scope_rejects_before_approval(kind):
+    records, impact = closure_policy_inputs(kind)
+    del records[-1]["scope"]
+    finding = ClosureReadProbe("critical")
+    code = "FINDING_SCOPE_MISSING" if kind == "single" else "BATCH_EVIDENCE_SCOPE_INVALID"
+    with pytest.raises(EvidenceValidationError, match="^" + code + "$"):
+        call_closure_policy(kind, finding, records, impact)
+    assert finding.closure_reads == 0
+
+
+@pytest.mark.parametrize("approval", [
+    None, {}, [], "approved",
+    {"mode": "full", "critical_related_approved": True, "source": "user", "approved_at": "now"},
+    {"mode": "related", "critical_related_approved": False, "source": "user", "approved_at": "now"},
+    {"mode": "related", "critical_related_approved": 1, "source": "user", "approved_at": "now"},
+    {"mode": "related", "critical_related_approved": "true", "source": "user", "approved_at": "now"},
+    {"mode": "related", "critical_related_approved": True, "source": "agent", "approved_at": "now"},
+    {"mode": "related", "critical_related_approved": True, "source": "user", "approved_at": ""},
+    {"mode": "related", "critical_related_approved": True, "source": "user", "approved_at": " \t\n"},
+    {"mode": "related", "critical_related_approved": True, "source": "user", "approved_at": 123},
+])
+def test_batch_critical_policy_malformed_approval_baseline(approval):
+    records, impact = closure_policy_inputs("batch")
+    finding = ClosureReadProbe("critical", approval)
+    with pytest.raises(EvidenceValidationError, match="^CRITICAL_RELATED_APPROVAL_REQUIRED$"):
+        call_closure_policy("batch", finding, records, impact)
+    assert finding.closure_reads == 1
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+def test_closure_policy_does_not_rebind_or_refresh_old_user_approval(kind):
+    from copy import deepcopy
+
+    records, impact = closure_policy_inputs(kind)
+    approval = {"mode": "related", "critical_related_approved": True, "source": "user",
+                "approved_at": "  2000-01-01  ", "unknown_legacy_field": "preserve"}
+    finding = ClosureReadProbe("critical", approval)
+    original = deepcopy(dict(finding))
+    call_closure_policy(kind, finding, records, impact)
+    assert finding.closure_reads == 1
+    assert dict(finding) == original
+    assert dict.__getitem__(finding, "closure") is approval
+
+
+@pytest.mark.parametrize("severity", ["major", "minor"])
+def test_shared_critical_policy_returns_before_any_closure_read(severity):
+    from harness.evidence_validator import _require_critical_related_approval
+
+    finding = ClosureReadProbe(severity, approval="not an approval")
+    assert _require_critical_related_approval(finding) is None
+    assert finding.closure_reads == 0
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+@pytest.mark.parametrize("severity", ["major", "critical"])
+def test_closure_policy_calls_shared_approval_once_after_all_evidence(kind, severity, monkeypatch):
+    from harness import evidence_validator as domain
+
+    records, impact = closure_policy_inputs(kind)
+    approval = {"mode": "related", "critical_related_approved": True,
+                "source": "user", "approved_at": "2000-01-01"}
+    finding = ClosureReadProbe(severity, approval)
+    events = []
+    original_validate = domain.validate_evidence
+    original_approval = domain._require_critical_related_approval
+
+    def validate_real(record, **kwargs):
+        result = original_validate(record, **kwargs)
+        assert any(record is row for row in records)
+        events.append(("validated", id(record)))
+        return result
+
+    def approve_real(candidate):
+        assert candidate is finding
+        events.append(("approval", id(candidate)))
+        return original_approval(candidate)
+
+    monkeypatch.setattr(domain, "validate_evidence", validate_real)
+    monkeypatch.setattr(domain, "_require_critical_related_approval", approve_real)
+    call_closure_policy(kind, finding, records, impact)
+    assert events == [("validated", id(row)) for row in records] + [("approval", id(finding))]
+    assert finding.closure_reads == (1 if severity == "critical" else 0)
+
+
+@pytest.mark.parametrize("kind", ["single", "batch"])
+def test_shared_approval_error_propagates_without_translation(kind, monkeypatch):
+    from harness import evidence_validator as domain
+
+    records, impact = closure_policy_inputs(kind)
+    sentinel = EvidenceValidationError("CRITICAL_RELATED_APPROVAL_REQUIRED")
+
+    def reject(candidate):
+        raise sentinel
+
+    monkeypatch.setattr(domain, "_require_critical_related_approval", reject)
+    with pytest.raises(EvidenceValidationError, match="^CRITICAL_RELATED_APPROVAL_REQUIRED$") as caught:
+        call_closure_policy(kind, {"severity": "critical"}, records, impact)
+    assert caught.value is sentinel
 
 
 def test_batch_major_requires_each_real_execution_before_coverage_union():

@@ -16,6 +16,16 @@ def test_schema_parser_and_manifest_use_same_registered_bytes():
     assert schema_versions()["decision.schema.json"].startswith("sha256:")
 
 
+def test_maintenance_event_schema_is_an_explicit_versioned_resource():
+    from harness.schema_resources import read_schema, schema_versions
+
+    name = "finding-proof-maintenance-event.schema.json"
+    versions = schema_versions()
+    assert name in versions, "maintenance event schema is absent from the explicit resource registry"
+    assert versions[name].startswith("sha256:")
+    assert read_schema(name)["$id"] == name
+
+
 def test_architecture_schema_is_registered_with_exact_model_bounds():
     from harness.schema_resources import read_schema, schema_versions
 
@@ -183,3 +193,44 @@ def test_all_shipped_schemas_have_explicit_registry_entries():
         if p.name.endswith(".json")
     }
     assert actual == set(SCHEMA_NAMES)
+
+
+def test_validate_resource_observes_source_scope_and_tracks_byte_changes(
+    tmp_path, monkeypatch
+):
+    from jsonschema import ValidationError
+
+    from harness import schema_resources
+
+    expected = schema_resources.schema_versions()["gate.schema.json"]
+    valid_gate = {
+        "gate": {
+            "requirements": {"must_verified": True, "uncovered_allowed": 0},
+            "invariants": {"minor_verified": False},
+            "verification": {"build": "required", "unit_test": "required", "integration_test": "optional"},
+            "findings": {"critical_allowed": 0, "major_allowed": 0},
+            "regression": {"confirmed_finding_without_test": 0},
+            "convergence": {"max_iterations": 5},
+        }
+    }
+    with source_scope(tmp_path, allowed=[]) as observed:
+        schema_resources.validate_resource("gate.schema.json", valid_gate)
+    assert observed.resource_snapshot() == {"gate.schema.json": expected}
+
+    # Changing resource bytes bypasses cached validator cleanly.
+    monkeypatch.setattr(
+        schema_resources,
+        "_resource_bytes",
+        lambda name: b'{"type": "object", "required": ["missing_key"]}',
+    )
+    with pytest.raises(ValidationError):
+        schema_resources.validate_resource("gate.schema.json", valid_gate)
+
+
+def test_cli_lightweight_choices_stay_aligned_with_domain_constants():
+    from harness import cli
+    from harness.collect_evidence import VALID_TYPES
+    from harness.context.escalation import REPORTED_TRIGGERS
+
+    assert tuple(sorted(VALID_TYPES)) == cli._VALID_EVIDENCE_TYPES
+    assert REPORTED_TRIGGERS == cli._REPORTED_TRIGGERS

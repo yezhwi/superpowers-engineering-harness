@@ -4,7 +4,8 @@
   "title": "Harness Plan Execution",
   "oneOf": [
     {"$ref": "#/definitions/executionV1"},
-    {"$ref": "#/definitions/executionV2"}
+    {"$ref": "#/definitions/executionV2"},
+    {"$ref": "#/definitions/executionV3"}
   ],
   "definitions": {
     "fingerprint": {
@@ -248,6 +249,90 @@
         {"$ref": "#/definitions/supersededTransition"},
         {"$ref": "#/definitions/refreshProofTransition"}
       ]
+    },
+    "rawSnapshot": {
+      "type": "object",
+      "required": ["raw_base64", "sha256"],
+      "properties": {
+        "raw_base64": {"type": "string", "minLength": 1, "maxLength": 5592408, "pattern": "^[A-Za-z0-9+/]*={0,2}$"},
+        "sha256": {"$ref": "#/definitions/fingerprint"}
+      },
+      "additionalProperties": false
+    },
+    "taskSnapshot": {
+      "type": "object",
+      "required": ["raw_base64", "sha256", "device", "inode"],
+      "properties": {
+        "raw_base64": {"type": "string", "minLength": 1, "maxLength": 5592408, "pattern": "^[A-Za-z0-9+/]*={0,2}$"},
+        "sha256": {"$ref": "#/definitions/fingerprint"},
+        "device": {"type": "integer", "minimum": 0},
+        "inode": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "surfaceAppendEvent": {
+      "type": "object",
+      "required": ["action", "sequence", "item", "before_fingerprint", "plan", "decision_receipt", "authorization"],
+      "properties": {
+        "action": {"const": "APPEND_SURFACES"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "item": {"$ref": "#/definitions/itemId"},
+        "before_fingerprint": {"$ref": "#/definitions/fingerprint"},
+        "plan": {"$ref": "#/definitions/rawSnapshot"},
+        "decision_receipt": {"$ref": "#/definitions/decisionReceipt"},
+        "authorization": {
+          "type": "object",
+          "required": ["task", "decision"],
+          "properties": {
+            "task": {"$ref": "#/definitions/taskSnapshot"},
+            "decision": {"$ref": "#/definitions/rawSnapshot"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "versionedTransition": {
+      "type": "object",
+      "required": ["action", "sequence", "plan_fingerprint", "transition"],
+      "properties": {
+        "action": {"const": "TRANSITION"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "plan_fingerprint": {"$ref": "#/definitions/fingerprint"},
+        "transition": {"$ref": "#/definitions/transition"}
+      },
+      "additionalProperties": false
+    },
+    "executionV3": {
+      "description": "Authorized surface append rounds interleaved with version-bound lifecycle transitions; every scope grant binds its exact prior prefix.",
+      "type": "object",
+      "required": ["version", "task_id", "base", "plan", "sequence", "events", "items"],
+      "properties": {
+        "version": {"const": 3},
+        "task_id": {"$ref": "#/definitions/taskId"},
+        "base": {
+          "type": "object",
+          "required": ["plan", "execution"],
+          "properties": {
+            "plan": {"$ref": "#/definitions/rawSnapshot"},
+            "execution": {"$ref": "#/definitions/rawSnapshot"}
+          },
+          "additionalProperties": false
+        },
+        "plan": {"$ref": "#/definitions/planIdentity"},
+        "sequence": {"type": "integer", "minimum": 1},
+        "events": {
+          "type": "array", "minItems": 1,
+          "items": [{"$ref": "#/definitions/surfaceAppendEvent"}],
+          "additionalItems": {"oneOf": [{"$ref": "#/definitions/versionedTransition"}, {"$ref": "#/definitions/surfaceAppendEvent"}]}
+        },
+        "items": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/definitions/itemId"},
+          "additionalProperties": {"$ref": "#/definitions/projectedItem"}
+        }
+      },
+      "additionalProperties": false
     },
     "executionV2": {
       "type": "object",

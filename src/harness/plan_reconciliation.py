@@ -109,10 +109,13 @@ def effective_plan_reconciliation(task: dict) -> dict:
 def _load_yaml(path: Path, schema_name: str) -> tuple[dict | None, PlanIssue | None]:
     from harness import source_access
 
+    document = None
     try:
         document = yaml.safe_load(source_access.read_text(path, encoding="utf-8"))
         validate(document, read_schema(schema_name))
     except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:
+        if schema_name == "plan-execution.schema.json" and isinstance(document, dict) and document.get("version") == 3:
+            raise PlanArtifactError("PLAN_VERSIONED_INVALID") from None
         raise PlanArtifactError(f"PLAN_SCHEMA_INVALID: {path}") from exc
     if schema_name == "plan.schema.json":
         item_ids = [item["id"] for item in document["items"]]
@@ -140,7 +143,28 @@ def load_plan_artifacts(
             continue
         document, _ = _load_yaml(path, schema_name)
         loaded.append(document)
+    _validate_native_v3_documents(harness_dir, loaded[0], loaded[1])
     return loaded[0], loaded[1]
+
+
+def _validate_native_v3_documents(harness_dir, plan, execution, task=None):
+    """Schema/replay alone never admit a versioned authority projection.
+
+    Direct-document consumers use the same live, byte-bound history check as
+    the loader. Snapshot Decisions are historical facts, not fresh grants.
+    """
+    if execution is None or execution.get("version") != 3:
+        return
+    from .plan_surface_publication import PlanSurfaceAppendError, validate_published_append
+
+    try:
+        validate(execution, read_schema("plan-execution.schema.json"))
+        published = validate_published_append(harness_dir)
+        if (published["plan"] != plan or published["execution"] != execution
+                or (task is not None and execution["task_id"] != task.get("task", {}).get("id"))):
+            raise PlanArtifactError("PLAN_VERSIONED_INVALID")
+    except (PlanSurfaceAppendError, ValidationError):
+        raise PlanArtifactError("PLAN_VERSIONED_INVALID") from None
 
 
 def _plan_initialization_issues(
@@ -252,6 +276,9 @@ def _assessment_projection(
     if isinstance(assessment, PlanAssessment):
         return assessment.blockers, assessment.final_blockers, assessment.projection
     blockers = tuple(assessment)
+    if execution is not None and execution.get("version") == 3:
+        blocker = _task_level_blocker("PLAN_VERSIONED_UNVERIFIED", "versioned projection requires a native assessment")
+        return (*blockers, blocker), (*blockers, blocker), None
     trustworthy = (
         plan is not None
         and execution is not None
@@ -924,6 +951,7 @@ def assess_plan_reconciliation_documents(
     workspace: str,
 ) -> PlanAssessment:
     """Assess public task-level trust and independent P0 final state."""
+    _validate_native_v3_documents(harness_dir, plan, execution, task)
     early = _artifact_early_blockers(plan, execution)
     if early:
         return PlanAssessment(early, early, None, None, plan)
@@ -1003,6 +1031,7 @@ def assess_plan_verification_entry_documents(
     execution: dict | None,
 ) -> list[GateBlocker]:
     """Require trusted terminal Q3 history without current final-proof checks."""
+    _validate_native_v3_documents(harness_dir, plan, execution, task)
     configuration = effective_plan_reconciliation(task)
     task_level = (
         configuration.get("enabled") is True
@@ -1010,12 +1039,14 @@ def assess_plan_verification_entry_documents(
         and (task.get("risk") or {}).get("profile") == "STRICT"
     )
     if not task_level:
+        if execution is not None and execution["version"] == 3:
+            return [_mode_blocker("final-only task requires plan execution v1")]
         return []
     early = _artifact_early_blockers(plan, execution)
     if early:
         return early
     assert plan is not None and execution is not None
-    if execution["version"] != 2:
+    if execution["version"] not in {2, 3}:
         return [
             _task_level_blocker(
                 "PLAN_TASK_LEVEL_REQUIRED",
@@ -1114,6 +1145,8 @@ def _raise_artifact_issue(plan: dict | None, execution: dict | None) -> None:
 
 
 def _upgrade_execution(plan: dict, execution: dict) -> dict | None:
+    if execution["version"] == 3:
+        raise PlanMutationError("PLAN_TASK_LEVEL_REQUIRED")
     if execution["version"] == 2:
         replay = replay_plan_execution(plan, execution)
         if replay.issues:
@@ -1135,12 +1168,19 @@ def _upgrade_execution(plan: dict, execution: dict) -> dict | None:
     }
 
 
+def _lifecycle_transitions(execution):
+    if execution["version"] == 3:
+        return [event["transition"] for event in execution["events"] if event["action"] == "TRANSITION"]
+    return execution["transitions"]
+
+
 def _exact_transition_retry(
     execution: dict, request: PlanMutationRequest, transition: dict
 ) -> bool:
-    if not execution["transitions"]:
+    transitions = _lifecycle_transitions(execution)
+    if not transitions:
         return False
-    latest = execution["transitions"][-1]
+    latest = transitions[-1]
     comparable = {key: value for key, value in latest.items() if key != "sequence"}
     return comparable == transition and latest.get("item") == request.item_id
 
@@ -1409,11 +1449,12 @@ def _resolve_auto_request(
     if item is None:
         raise PlanMutationError("PLAN_SEQUENCE_INVALID")
     status = replay.items.get(request.item_id, {}).get("status", "PENDING")
+    transitions = _lifecycle_transitions(execution)
     exact_retry_candidate = bool(
         status == "COMPLETE"
-        and execution["transitions"]
-        and execution["transitions"][-1].get("item") == request.item_id
-        and execution["transitions"][-1].get("action") == "RECONCILE"
+        and transitions
+        and transitions[-1].get("item") == request.item_id
+        and transitions[-1].get("action") == "RECONCILE"
     )
     if not (
         (status == "IN_PROGRESS" and replay.active_item == request.item_id)
@@ -1500,13 +1541,18 @@ def mutate_plan_execution(
         _raise_artifact_issue(plan, execution)
         assert plan is not None and execution is not None
         normalized = _normalize_mutation_request(plan, request)
+        captured_v3 = None
+        if execution["version"] == 3:
+            from .plan_lifecycle_publication import capture_lifecycle_sources
+
+            captured_v3 = capture_lifecycle_sources(harness_dir, task, plan, execution)
 
         if normalized.action == "UPGRADE_EXECUTION":
             candidate = _upgrade_execution(plan, execution)
             if candidate is None:
                 return False
         else:
-            if execution["version"] != 2:
+            if execution["version"] not in {2, 3}:
                 raise PlanMutationError("PLAN_TASK_LEVEL_REQUIRED")
             replay = replay_plan_execution(plan, execution)
             if replay.issues:
@@ -1546,6 +1592,11 @@ def mutate_plan_execution(
             validate(candidate, read_schema("plan-execution.schema.json"))
         except ValidationError as exc:
             raise PlanMutationError("PLAN_DISPOSITION_INVALID") from exc
-        content = yaml.safe_dump(candidate, sort_keys=False).encode()
-        atomic_write(harness_dir / "plan-execution.yaml", content)
+        if captured_v3 is not None:
+            from .plan_lifecycle_publication import publish_lifecycle
+
+            publish_lifecycle(harness_dir, candidate, captured_v3)
+        else:
+            content = yaml.safe_dump(candidate, sort_keys=False).encode()
+            atomic_write(harness_dir / "plan-execution.yaml", content)
         return True

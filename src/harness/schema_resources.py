@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 
@@ -20,6 +21,7 @@ SCHEMA_NAMES = (
     "diagnosability-review-evidence.schema.json",
     "diagnosability-review.schema.json",
     "evidence.schema.json",
+    "finding-proof-maintenance-event.schema.json",
     "gate.schema.json",
     "impact-reconcile.schema.json",
     "interface-contract.schema.json",
@@ -71,6 +73,49 @@ def read_schema(name: str) -> dict:
     content = _resource_bytes(name)
     source_access.observe_resource(name, content)
     return json.loads(content)
+
+
+@lru_cache(maxsize=128)
+def _compiled_validator(
+    content: bytes,
+    definition: str | None = None,
+    property_name: str | None = None,
+):
+    from jsonschema.validators import validator_for
+
+    schema = json.loads(content)
+    if definition is not None:
+        schema = {
+            "$schema": schema["$schema"],
+            "$ref": f"#/definitions/{definition}",
+            "definitions": schema["definitions"],
+        }
+    elif property_name is not None:
+        subschema = dict(schema["properties"][property_name])
+        if "$schema" in schema and "$schema" not in subschema:
+            subschema["$schema"] = schema["$schema"]
+        if "definitions" in schema and "definitions" not in subschema:
+            subschema["definitions"] = schema["definitions"]
+        schema = subschema
+    validator_cls = validator_for(schema)
+    validator_cls.check_schema(schema)
+    return validator_cls(schema)
+
+
+def validate_resource(
+    name: str,
+    document: object,
+    *,
+    definition: str | None = None,
+    property_name: str | None = None,
+) -> None:
+    """Validate against a registered schema without re-checking the metaschema."""
+    from harness import source_access
+
+    source_access.require_resource_authority(name)
+    content = _resource_bytes(name)
+    source_access.observe_resource(name, content)
+    _compiled_validator(content, definition, property_name).validate(document)
 
 
 def schema_versions(*, exclude: frozenset[str] = frozenset()) -> dict[str, str]:

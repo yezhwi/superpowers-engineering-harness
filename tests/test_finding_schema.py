@@ -66,7 +66,6 @@ def test_diag_finding_requires_reason_location_and_compliance():
         validate(
             {
                 "id": "FND-004",
-                "category": "adversarial",
                 "kind": "requirement_violation",
                 "target": "REQ-003",
                 "category": "diagnosability",

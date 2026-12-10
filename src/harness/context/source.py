@@ -11,10 +11,12 @@ from harness import (
     decision,
     diagnosability,
     interface_contract,
-    impact as impact_domain,
     quality_gate,
     source_access,
     workspace,
+)
+from harness import (
+    impact as impact_domain,
 )
 from harness.architecture import architecture_document
 from harness.evidence_validator import EvidenceStatus, project_evidence
@@ -28,6 +30,7 @@ from harness.repository import RepositoryNotFoundError, find_git_root
 
 from .model import AuthoritativeContext, ContextBuildError
 from .telemetry import active, instrument
+
 
 def _decision_ref_id(ref: str) -> str | None:
     """Reduce DEC-001 and DEC-001:orders to the decision file id."""
@@ -301,6 +304,54 @@ class FileContextSource:
             "findings",
             lambda: quality_gate.load_findings(self.harness_dir / "findings"),
         )
+        if any(isinstance(record, dict) and "proof_maintenance" in record for record in findings):
+            from harness.proof_history import (
+                HistoryBudget,
+                ProofHistoryError,
+                read_event_snapshot,
+            )
+            from harness.proof_maintenance import maintenance_dependency_paths
+
+            try:
+                event_paths = maintenance_dependency_paths(self.harness_dir, findings)
+            except ProofHistoryError as exc:
+                raise ContextBuildError("CONTEXT_SCHEMA_INVALID", str(exc)) from exc
+            expected_digests: dict[str, set[object]] = {}
+            for record in findings:
+                if not isinstance(record, dict) or "proof_maintenance" not in record:
+                    continue
+                for entry in record["proof_maintenance"]["events"]:
+                    expected_digests.setdefault(entry["ref"], set()).add(
+                        entry.get("sha256")
+                    )
+            budget = HistoryBudget()
+            for event_path in event_paths:
+                rel = event_path.relative_to(self.harness_dir).as_posix()
+                self._checked_path(rel)
+                if not source_access.exists(self.harness_dir / rel) and not source_access.is_symlink(
+                    self.harness_dir / rel
+                ):
+                    raise ContextBuildError(
+                        "CONTEXT_REFERENCE_BROKEN",
+                        f"missing maintenance event: {rel}",
+                    )
+                try:
+                    event_snap = read_event_snapshot(self.harness_dir, rel)
+                    budget.add(rel, event_snap)
+                except ProofHistoryError as exc:
+                    raise ContextBuildError(
+                        "CONTEXT_SCHEMA_INVALID",
+                        f"invalid maintenance event {rel}: {exc}",
+                    ) from exc
+                actual_digest = (
+                    "sha256:" + hashlib.sha256(event_snap.content).hexdigest()
+                )
+                if expected_digests.get(rel) != {actual_digest}:
+                    raise ContextBuildError(
+                        "CONTEXT_SCHEMA_INVALID",
+                        f"maintenance event digest mismatch: {rel}",
+                    )
+                self._reference(rel, content=event_snap.content)
         interfaces = self._records(
             "interface-contracts",
             lambda: interface_contract.load_interface_contracts(self.harness_dir),
@@ -316,7 +367,10 @@ class FileContextSource:
             except impact_domain.ImpactContractError as exc:
                 raise ContextBuildError("CONTEXT_SCHEMA_INVALID", str(exc)) from exc
         from harness.storage import admit_storage
-        from harness.storage.archive import impact_archive_declarations, project_dependencies
+        from harness.storage.archive import (
+            impact_archive_declarations,
+            project_dependencies,
+        )
 
         with admit_storage(self.harness_dir) as session:
             declarations = impact_archive_declarations(

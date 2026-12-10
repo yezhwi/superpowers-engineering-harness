@@ -152,7 +152,11 @@ def _project_transition(items: dict[str, dict], transition: dict) -> None:
 
 
 def replay_plan_execution(plan: dict, execution: dict) -> ReplayResult:
-    """Replay schema-valid execution v2 without reading current external facts."""
+    """Replay execution history without reading current external facts."""
+    if isinstance(execution, dict) and execution.get("version") == 3:
+        from .plan_versioning import replay_versioned_plan
+
+        return replay_versioned_plan(plan, execution)
     if (
         not isinstance(plan, dict)
         or not isinstance(plan.get("items"), list)
@@ -249,6 +253,10 @@ def replay_plan_execution(plan: dict, execution: dict) -> ReplayResult:
 
 def append_plan_transition(plan: dict, execution: dict, transition: dict) -> dict:
     """Return execution with one contiguous transition and replay-derived items."""
+    if isinstance(execution, dict) and execution.get("version") == 3:
+        from .plan_versioning import append_versioned_transition
+
+        return append_versioned_transition(plan, execution, transition)
     current = replay_plan_execution(plan, execution)
     if current.issues:
         raise PlanExecutionError(current.issues[0].code)

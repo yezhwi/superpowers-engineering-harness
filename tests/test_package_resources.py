@@ -25,7 +25,21 @@ def test_package_contains_runtime_resources_and_state_machine():
         "storage-operation.schema.json",
         "storage-history.schema.json",
         "storage-experiment.schema.json",
+        "adversarial-finding.schema.json",
+        "finding-proof-maintenance-event.schema.json",
     ):
         assert root.joinpath("schemas", name).is_file()
     for name in ("current-task.yaml", "gate.yaml", "observability.yaml"):
         assert root.joinpath("templates", name).is_file()
+
+
+def test_package_exposes_terminal_proof_maintenance_modules_without_control_data():
+    from harness import proof_history, proof_maintenance, publication_owned_directory
+
+    assert callable(proof_maintenance.preview_terminal_proof)
+    assert callable(proof_maintenance.apply_terminal_proof)
+    assert callable(proof_maintenance.validate_terminal_proof)
+    assert callable(proof_maintenance.maintenance_dependency_paths)
+    assert callable(proof_history.validate_registered_history)
+    assert callable(publication_owned_directory.prepare_owned_directory)
+    assert not resources.files("harness").joinpath("proof-maintenance").exists()

@@ -114,7 +114,7 @@ def _journal(root: Path, path: Path) -> dict:
 
 def begin(root: Path, members: list[tuple[Path, bytes | None, bytes | None]]) -> Path:
     _locked(root)
-    from .storage.layout import require_layout_admission, require_custom_root_admission
+    from .storage.layout import require_custom_root_admission, require_layout_admission
 
     require_custom_root_admission(root)
     if _pending_paths(root):
@@ -203,7 +203,7 @@ def _pending_paths(root: Path) -> list[Path]:
 
 def require_no_pending_publications(root: Path) -> None:
     """Read-only admission; never recover or probe filesystem capabilities."""
-    from .storage.layout import require_layout_admission, require_custom_root_admission
+    from .storage.layout import require_custom_root_admission, require_layout_admission
 
     require_custom_root_admission(root)
     if _pending_paths(root):
@@ -258,7 +258,10 @@ def publication_recovery(root: Path):
     contexts = ExitStack()
     try:
         contexts.enter_context(telemetry_lock(root))
-        from .storage.layout import require_layout_admission, require_custom_root_admission
+        from .storage.layout import (
+            require_custom_root_admission,
+            require_layout_admission,
+        )
 
         require_custom_root_admission(root)
         refuse_storage_bootstrap(root)
@@ -296,7 +299,7 @@ def refuse_storage_bootstrap(root: Path):
 
 
 def recover_pending_publications(root: Path):
-    from .storage.layout import require_layout_admission, require_custom_root_admission
+    from .storage.layout import require_custom_root_admission, require_layout_admission
 
     require_custom_root_admission(root)
     refuse_storage_bootstrap(root)
@@ -319,5 +322,12 @@ def recover_pending_publications(root: Path):
             from .publication_journal import recover
 
             recover(root, path)
+        elif version == 4:
+            if (document.get('kind') != 'publication_owned_directory'
+                    or document.get('purpose') != 'finding_proof_maintenance'):
+                raise OSError(f'{ERROR}: unknown journal kind or purpose')
+            from .publication_owned_directory import recover_owned_directory
+
+            recover_owned_directory(root, path)
         else:
             raise OSError(f'{ERROR}: unknown journal version')

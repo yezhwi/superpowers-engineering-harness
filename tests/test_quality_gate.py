@@ -11,14 +11,13 @@ plus INVALID_HARNESS_STATE (exit 2) cases.
 """
 
 import json
-from importlib import resources
 import subprocess
 import sys
+from importlib import resources
 from pathlib import Path
 
 import pytest
 import yaml
-
 from evidence_factory import synthetic_execution, write_evidence
 
 REPO = Path(__file__).resolve().parent.parent
@@ -41,7 +40,9 @@ HEAD = subprocess.run(
 @pytest.mark.parametrize("approved", [False, True])
 def test_gate_single_critical_related_rechecks_persisted_approval(tmp_path, state, approved):
     import shlex
-    from test_finding_transition import setup, cli
+
+    from test_finding_transition import cli, setup
+
     from harness.quality_gate import InvalidHarnessState, _validate_finding_proofs
     from harness.workspace import snapshot
 
@@ -1729,3 +1730,346 @@ def test_fast_gate_does_not_ignore_a_later_failed_build(tmp_path):
     record = json.loads((h / "evidence/build.json").read_text())
     (h / "evidence/build-2.json").write_text(json.dumps({**record, "exit_code": 1}))
     assert _gate(h).returncode == 1
+
+
+def _maintained_cross_head_finding(
+    tmp_path, *, apply_maintenance=True, prepare_repo=None, precreate_maintenance_dir=False
+):
+    """Build a real cross-HEAD CLOSED Finding maintained across two Git commits."""
+    from harness import proof_maintenance as maintenance
+    from harness.decision import accept, propose
+    from harness.templates import templates_dir
+    from harness.workspace import snapshot
+
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    (repo / "src").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "src/app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (repo / "tests/test_app.py").write_text("def test_bug():\n    assert True\n", encoding="utf-8")
+    if prepare_repo is not None:
+        prepare_repo(repo)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=repo, check=True)
+
+    h = repo / ".harness"
+    for sub in ("evidence", "findings", "decisions", "interface-contracts"):
+        (h / sub).mkdir(parents=True)
+    if precreate_maintenance_dir:
+        (h / "proof-maintenance").mkdir(mode=0o700)
+    (h / "decisions/index.yaml").write_text("decisions: []\n", encoding="utf-8")
+    snap1 = snapshot(repo)
+    task_doc = yaml.safe_load((templates_dir() / "current-task.yaml").read_text(encoding="utf-8"))
+    task_doc["task"] = {"id": "TASK-050", "title": "cross-head maintenance", "type": "bugfix", "description": ""}
+    task_doc["state"] = "IMPLEMENTING"
+    task_doc["risk"] = {
+        "level": "Q2",
+        "profile": "STANDARD",
+        "dimensions": {
+            "scope": "low",
+            "contract": "low",
+            "data": "low",
+            "authorization": "low",
+            "security": "low",
+            "concurrency": "low",
+            "deployment": "low",
+        },
+        "escalation_history": [],
+        "user_changes": {
+            "version": 2,
+            "paths": [],
+            "path_fingerprints": {},
+            "fingerprint": "sha256:" + "0" * 64,
+        },
+    }
+    task_doc["git"] = {
+        "base_ref": "main",
+        "base_commit": snap1.head,
+        "head_at_start": snap1.head,
+        "head": snap1.head,
+    }
+    (h / "current-task.yaml").write_text(yaml.safe_dump(task_doc, sort_keys=False), encoding="utf-8")
+    impact = {
+        "impact": {
+            "changed": ["src/app.py"],
+            "direct_dependents": [],
+            "contracts": [],
+            "interfaces": [],
+            "risks": [],
+            "required_tests": ["tests/test_app.py"],
+        }
+    }
+    (h / "impact.yaml").write_text(yaml.safe_dump(impact, sort_keys=False), encoding="utf-8")
+    node_id = "tests/test_app.py::test_bug"
+
+    def write_receipt(name, snap, *, exit_code, phase, finding_id=None, test_node=None, covered=None):
+        rec = {
+            "type": "unit_test",
+            "command": f"pytest {node_id}",
+            "exit_code": exit_code,
+            "stdout_tail": "",
+            "stderr_tail": "",
+            "timestamp": "2026-11-02T00:00:00+00:00",
+            "commit": snap.head,
+            "workspace_fingerprint": snap.fingerprint,
+            "workspace_fingerprint_after": snap.fingerprint,
+            "scope": "related",
+            "covered_tests": covered or ["tests/test_app.py"],
+            "phase": phase,
+            "test_execution": synthetic_execution([node_id], exit_code),
+        }
+        if finding_id is not None:
+            rec["subject"] = {"kind": "finding", "id": finding_id}
+        if test_node is not None:
+            rec["test"] = {"node_id": test_node}
+        (h / "evidence" / name).write_text(json.dumps(rec), encoding="utf-8")
+        return name
+
+    red1 = write_receipt("red-1.json", snap1, exit_code=1, phase="red", finding_id="FND-001", test_node=node_id)
+    green1 = write_receipt("green-1.json", snap1, exit_code=0, phase="green", finding_id="FND-001", test_node=node_id)
+    closure1 = write_receipt("closure-1.json", snap1, exit_code=0, phase="green")
+
+    finding = {
+        "id": "FND-001",
+        "task_id": "TASK-050",
+        "category": "adversarial",
+        "kind": "invariant_violation",
+        "target": "INV-001",
+        "severity": "major",
+        "status": "CLOSED",
+        "scenario": "cross head proof",
+        "test": node_id,
+        "regression_test": {
+            "path": node_id,
+            "red_evidence": red1,
+            "green_evidence": green1,
+        },
+        "evidence": closure1,
+        "confirmed_at": "2026-11-02T00:01:00+00:00",
+        "verified_at": "2026-11-02T00:02:00+00:00",
+    }
+    finding_path = h / "findings/FND-001.yaml"
+    finding_path.write_text(yaml.safe_dump(finding, sort_keys=False), encoding="utf-8")
+
+    # Advance HEAD with a second commit so original RED is on a strictly older HEAD.
+    (repo / "src/app.py").write_text("VALUE = 2\n", encoding="utf-8")
+    subprocess.run(["git", "add", "src/app.py"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "second commit"], cwd=repo, check=True)
+    snap2 = snapshot(repo)
+    assert snap2.head != snap1.head
+
+    green2 = write_receipt("green-2.json", snap2, exit_code=0, phase="green", finding_id="FND-001", test_node=node_id)
+    closure2 = write_receipt("closure-2.json", snap2, exit_code=0, phase="green")
+    if apply_maintenance:
+        selected = maintenance.preview_terminal_proof(
+            h, "FND-001", green2, (closure2,), reason="Advance proof to second commit"
+        )
+        plan = selected["plan"]
+        choice = propose(
+            h,
+            {
+                "topic": "Maintain cross-HEAD terminal proof",
+                "question": "Approve exact preview?",
+                "context": ["Synthetic cross-HEAD gate test"],
+                "options": [
+                    {
+                        "id": "maintain",
+                        "description": "Apply exact preview",
+                        "proof_maintenance_authorization": {
+                            "version": 1,
+                            "operation": "MAINTAIN_TERMINAL_PROOF",
+                            "preview": plan,
+                            "preview_sha256": selected["plan_hash"],
+                        },
+                    },
+                    {"id": "keep", "description": "Do not maintain"},
+                ],
+                "recommendation": {"option": "maintain", "reasons": ["Test"], "tradeoffs": []},
+                "scope": ["FND-001"],
+                "constraints": [],
+            },
+        )
+        accepted = accept(h, choice["id"], "maintain", "accepted_recommendation")
+        maintenance.apply_terminal_proof(
+            h,
+            "FND-001",
+            green2,
+            (closure2,),
+            reason=plan["reason"],
+            operation_id=selected["operation_id"],
+            plan_hash=selected["plan_hash"],
+            decision_id=accepted["id"],
+        )
+    loaded_finding = yaml.safe_load(finding_path.read_text(encoding="utf-8"))
+    return h, loaded_finding, impact, snap2
+
+
+def test_gate_maintained_finding_skips_legacy_current_head_red_and_checks_current_proofs(
+    tmp_path, monkeypatch
+):
+    from harness import evidence_validator, quality_gate
+
+    h, finding, impact, snap2 = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
+    monkeypatch.chdir(h.parent)
+
+    legacy_calls = []
+    orig_gate_validate = quality_gate.validate_evidence
+
+    def spy_legacy(record, *args, **kwargs):
+        legacy_calls.append((kwargs.get("expected_success"), kwargs.get("current_head")))
+        return orig_gate_validate(record, *args, **kwargs)
+
+    current_calls = []
+    orig_ev_validate = evidence_validator.validate_evidence
+
+    def spy_current(record, *args, **kwargs):
+        current_calls.append((kwargs.get("expected_success"), kwargs.get("current_head")))
+        return orig_ev_validate(record, *args, **kwargs)
+
+    closure_calls = []
+    orig_closure = evidence_validator.validate_finding_closure_evidence
+
+    def spy_closure(*args, **kwargs):
+        closure_calls.append(kwargs.get("current_head"))
+        return orig_closure(*args, **kwargs)
+
+    monkeypatch.setattr(quality_gate, "validate_evidence", spy_legacy)
+    monkeypatch.setattr(evidence_validator, "validate_evidence", spy_current)
+    monkeypatch.setattr(evidence_validator, "validate_finding_closure_evidence", spy_closure)
+
+    quality_gate._validate_finding_proofs(h, [finding], impact, snap2.head, snap2.fingerprint)
+
+    # Legacy quality_gate.validate_evidence RED check must never fire for maintained Findings.
+    assert [c for c in legacy_calls if c[0] is False] == []
+    # Current GREEN and current closure must actually execute against current HEAD.
+    assert (True, snap2.head) in current_calls
+    assert snap2.head in closure_calls
+
+    # Malformed/null proof_maintenance must fail closed, never falling back to legacy RED.
+    for broken in (
+        {**finding, "proof_maintenance": None},
+        {**finding, "status": "FIXED"},
+    ):
+        with pytest.raises(quality_gate.InvalidHarnessState):
+            quality_gate._validate_finding_proofs(h, [broken], impact, snap2.head, snap2.fingerprint)
+
+    # Control: unmaintained Finding on the older HEAD still hits legacy RED and fails HEAD mismatch.
+    h2, unmaintained, impact2, snap_u = _maintained_cross_head_finding(
+        tmp_path / "control", apply_maintenance=False
+    )
+    monkeypatch.chdir(h2.parent)
+    legacy_calls.clear()
+    with pytest.raises(quality_gate.InvalidHarnessState, match="EVIDENCE_HEAD_MISMATCH"):
+        quality_gate._validate_finding_proofs(h2, [unmaintained], impact2, snap_u.head, snap_u.fingerprint)
+    assert any(c == (False, snap_u.head) for c in legacy_calls)
+
+
+def test_gate_history_replay_does_not_recheck_absent_directory(tmp_path, monkeypatch):
+    import hashlib
+
+    from harness import quality_gate
+
+    h, finding, impact, snap2 = _maintained_cross_head_finding(
+        tmp_path / "absent", apply_maintenance=True
+    )
+    monkeypatch.chdir(h.parent)
+    # Directory now exists on disk even though event 1 had directory_before == absent.
+    assert (h / "proof-maintenance").is_dir()
+    quality_gate._validate_finding_proofs(h, [finding], impact, snap2.head, snap2.fingerprint)
+
+    # Existing-premise replay must still reject device/inode mismatch against directory_identity.
+    h2, finding2, impact2, snap2_b = _maintained_cross_head_finding(
+        tmp_path / "existing", apply_maintenance=True, precreate_maintenance_dir=True
+    )
+    monkeypatch.chdir(h2.parent)
+    event_ref = finding2["proof_maintenance"]["events"][0]["ref"]
+    event_path = h2 / event_ref
+    event_doc = json.loads(event_path.read_text(encoding="utf-8"))
+    event_doc["directory_identity"] = [
+        event_doc["directory_identity"][0],
+        event_doc["directory_identity"][1] + 999999,
+    ]
+    rewritten = json.dumps(event_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    event_path.write_bytes(rewritten)
+    finding2["proof_maintenance"]["events"][0]["sha256"] = (
+        "sha256:" + hashlib.sha256(rewritten).hexdigest()
+    )
+    with pytest.raises(quality_gate.InvalidHarnessState, match="PROOF_MAINTENANCE_PREVIEW_MISMATCH"):
+        quality_gate._validate_finding_proofs(h2, [finding2], impact2, snap2_b.head, snap2_b.fingerprint)
+
+
+def test_gate_current_impact_cannot_be_replaced_by_latest_grant(tmp_path, monkeypatch):
+    from harness import quality_gate
+
+    h, finding, impact, snap2 = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
+    monkeypatch.chdir(h.parent)
+    expanded = {
+        "impact": {
+            **impact["impact"],
+            "required_tests": [*impact["impact"]["required_tests"], "tests/test_newly_required.py"],
+        }
+    }
+    with pytest.raises(quality_gate.InvalidHarnessState, match="RELATED_TEST_COVERAGE_MISSING"):
+        quality_gate._validate_finding_proofs(h, [finding], expanded, snap2.head, snap2.fingerprint)
+
+
+def test_gate_rejects_non_adversarial_finding_with_proof_maintenance(tmp_path, monkeypatch):
+    from harness import quality_gate
+
+    h, finding, impact, snap2 = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
+    monkeypatch.chdir(h.parent)
+    tampered_diag = {
+        "id": "FND-002",
+        "category": "diagnosability",
+        "kind": "requirement_violation",
+        "target": "REQ-001",
+        "severity": "major",
+        "status": "PROPOSED",
+        "scenario": "tampered diagnosability finding carrying proof_maintenance",
+        "reason_code": "MISSING_CORRELATION_KEY",
+        "location": {"file": "src/app.py", "line": 1},
+        "compliance": {
+            "evidence_kind": "static_compliance",
+            "required_checks": ["business_keys"],
+        },
+        "proof_maintenance": finding["proof_maintenance"],
+    }
+    with pytest.raises(quality_gate.InvalidHarnessState, match="proof_maintenance"):
+        quality_gate._validate_finding_proofs(
+            h, [tampered_diag], impact, snap2.head, snap2.fingerprint
+        )
+
+
+def test_validate_terminal_proof_binds_current_receipts_to_registered_history_pins(
+    tmp_path, monkeypatch
+):
+    from harness import proof_history, proof_maintenance, quality_gate
+
+    h, finding, impact, snap2 = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
+    monkeypatch.chdir(h.parent)
+
+    orig_validate_history = proof_history.validate_registered_history
+
+    def swap_green_after_history(*args, **kwargs):
+        registered = orig_validate_history(*args, **kwargs)
+        green_path = h / "evidence" / finding["regression_test"]["green_evidence"]
+        # Atomically replace green receipt with same-schema modified bytes (new inode/bytes)
+        rewritten = json.loads(green_path.read_text(encoding="utf-8"))
+        rewritten["stdout_tail"] = "unapproved concurrent swap"
+        tmp = green_path.with_suffix(".swap.tmp")
+        tmp.write_text(json.dumps(rewritten), encoding="utf-8")
+        tmp.replace(green_path)
+        return registered
+
+    monkeypatch.setattr(proof_history, "validate_registered_history", swap_green_after_history)
+    with pytest.raises(proof_history.ProofHistoryError, match="PROOF_HISTORY_CHANGED"):
+        proof_maintenance.validate_terminal_proof(
+            h, finding, impact, current_head=snap2.head, current_workspace=snap2.fingerprint
+        )
+    with pytest.raises(quality_gate.InvalidHarnessState, match="PROOF_HISTORY_CHANGED"):
+        quality_gate._validate_finding_proofs(
+            h, [finding], impact, snap2.head, snap2.fingerprint
+        )

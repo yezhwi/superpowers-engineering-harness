@@ -521,3 +521,58 @@ def test_workflow_forbids_full_suite_even_when_requested():
     assert "Gate freshness preflight must pass" in workflow
     assert "append-only by command/covered-test identity" in workflow
     assert "declared test targets must exist" in workflow
+
+
+def test_docs_describe_explicit_terminal_proof_maintenance_and_boundaries():
+    docs = {
+        "README.md": (REPO / "README.md").read_text(encoding="utf-8"),
+        "README.zh-CN.md": (REPO / "README.zh-CN.md").read_text(encoding="utf-8"),
+        "skills/reproduce-finding/SKILL.md": (
+            REPO / "skills/reproduce-finding/SKILL.md"
+        ).read_text(encoding="utf-8"),
+    }
+    common_terms = (
+        "harness finding maintain-proof",
+        "--dry-run",
+        "--apply",
+        "--operation-id",
+        "--plan-hash",
+        "--decision",
+        "--reason",
+        "IMPLEMENTING",
+        "VERIFYING",
+        "REVIEWING",
+        "VERIFIED",
+        "CLOSED",
+        "adversarial",
+        ".harness/proof-maintenance/",
+        "finding-proof-maintenance-event.schema.json",
+        "origin_head == current_head",
+        "PROOF_ORIGIN_NOT_ANCESTOR",
+        "PROOF_PAYLOAD_LIMIT",
+        "PROOF_HISTORY_LIMIT",
+        "PROOF_MAINTENANCE_COMMITTED",
+        "PROOF_DIRECTORY_PRECONDITION_CHANGED",
+        "1 MiB",
+        "4 MiB",
+        "64",
+        "32 MiB",
+        "verified_at",
+        "critical",
+        "v4",
+    )
+    for name, text in docs.items():
+        normalized = " ".join(text.split())
+        for term in common_terms:
+            assert term in normalized, (name, term)
+        assert (
+            "not cryptographic attestation" in normalized
+            or "rather than cryptographic attestation" in normalized
+            or "而非密码学认证" in normalized
+        ), name
+        assert (
+            "never migrates" in normalized.lower()
+            or "no single/batch format migration" in normalized.lower()
+            or "不做单份/批次格式迁移" in normalized
+        ), name
+        assert "unknown objects" in normalized or "保留未知对象" in normalized, name

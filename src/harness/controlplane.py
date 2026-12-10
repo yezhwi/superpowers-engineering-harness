@@ -14,6 +14,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .preflight import PreflightRequest
 
+import json
+import sys
+from pathlib import Path
+
+import yaml
+
 from harness import (
     alignment,
     architecture_store,
@@ -26,7 +32,6 @@ from harness import (
     harness_status,
     interface_contract,
     interface_review,
-    impact as impact_domain,
     plan_reconciliation,
     quality_gate,
     review_outcome,
@@ -39,11 +44,9 @@ from harness import (
     workspace,
 )
 from harness import blockers as blocker_module
-import json
-import sys
-import yaml
-from pathlib import Path
-
+from harness import (
+    impact as impact_domain,
+)
 from harness.paths import EvidenceReferenceError, evidence_output_path, evidence_path
 from harness.task_replacement import (
     publish_replacement,
@@ -52,7 +55,10 @@ from harness.task_replacement import (
     trusted_architecture_mode,
 )
 from harness.templates import templates_dir
-from harness.transaction_recovery import PublicationAdmissionError, publication_admission
+from harness.transaction_recovery import (
+    PublicationAdmissionError,
+    publication_admission,
+)
 
 
 class HarnessStateError(Exception):
@@ -271,6 +277,26 @@ def _render_plan_status(report: dict) -> str:
                 for blocker in item["blockers"]
             )
     return "\n".join(lines)
+
+
+def cmd_plan_surface_preview(args) -> int:
+    """Strictly read-only: no publication admission/recovery or lock creation."""
+    from .plan_surface_append import PlanSurfaceAppendError, preview_surface_append
+
+    try:
+        result = preview_surface_append(
+            Path(".harness"), args.item_id, tuple(args.surface),
+            reason=args.reason, decision_id=args.decision_id,
+        )
+    except PlanSurfaceAppendError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if args.plan_json:
+        print(json.dumps(result, ensure_ascii=False, sort_keys=True, allow_nan=False))
+    else:
+        print("PLAN_SURFACE_PREVIEW " + result["preview_sha256"])
+        print("DRY_RUN_ONLY: no Plan change or write authorization executed")
+    return 0
 
 
 @_publication_entry
@@ -2154,6 +2180,7 @@ def _agent_context_view(document: dict) -> dict:
 
 def cmd_context(action: str | None, mode: str, json_output: bool, *, trigger: str | None = None, reason: str | None = None, profile_json: Path | None = None, progress: bool = False) -> int:
     from contextlib import nullcontext
+
     from .context.model import ContextBuildError
     from .context.store import explain_context, generate_context, load_context
     from .context.telemetry import ContextTelemetry, ProfileDestination
@@ -2637,6 +2664,12 @@ def cmd_finding_transition(
     if not path:
         print(f"finding not found: {fid}", file=sys.stderr)
         return 1
+    if "proof_maintenance" in finding:
+        print(
+            "INVALID FINDING TRANSITION: PROOF_MAINTENANCE_IMMUTABLE",
+            file=sys.stderr,
+        )
+        return 2
     if 'closure_evidence' in finding:
         from .finding_closure import closure_proof_kind
         try:
@@ -2692,7 +2725,7 @@ def cmd_finding_transition(
             finding.setdefault("attempts", []).append(attempt)
         elif target == "CONFIRMED":
             finding["confirmed_at"] = datetime.datetime.now(
-                datetime.timezone.utc
+                datetime.UTC
             ).isoformat()
             if finding.get("category") != "diagnosability":
                 if not test:
@@ -2726,7 +2759,7 @@ def cmd_finding_transition(
                     "mode": "related",
                     "critical_related_approved": True,
                     "approved_at": datetime.datetime.now(
-                        datetime.timezone.utc
+                        datetime.UTC
                     ).isoformat(),
                     "source": "user",
                 }
@@ -2747,7 +2780,7 @@ def cmd_finding_transition(
                 )
             finding["evidence"] = evidence_file.name
             finding["verified_at"] = datetime.datetime.now(
-                datetime.timezone.utc
+                datetime.UTC
             ).isoformat()
         elif target == "REJECTED":
             if not reason or not finding.get("attempts"):
@@ -2777,6 +2810,49 @@ def cmd_finding_refresh_proof(fid: str, evidence: str) -> int:
         print(f'FINDING_PROOF_REFRESH_INVALID: {exc}', file=sys.stderr)
         return 2
     print(f'OK: {fid} FIXED proof {"refreshed" if changed else "unchanged"}')
+    return 0
+
+
+def cmd_finding_preview_proof(fid, green, closure, *, reason, as_json=False) -> int:
+    from .proof_history import ProofHistoryError
+    from .proof_maintenance import preview_terminal_proof
+
+    # Do not use the mutating admission decorator: dry-run cannot create a
+    # publication lock, recover pending work or allocate private candidates.
+    try:
+        result = preview_terminal_proof(Path(".harness"), fid, green, closure, reason=reason)
+    except (ProofHistoryError, evidence_validator.EvidenceValidationError) as exc:
+        print(f"FINDING_PROOF_MAINTENANCE_INVALID: {exc}", file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps(result, sort_keys=True, ensure_ascii=False, indent=None if as_json else 2))
+    except (OSError, UnicodeError):
+        print("PROOF_PREVIEW_OUTPUT_FAILED", file=sys.stderr)
+        return 2
+    return 0
+
+
+def cmd_finding_apply_proof(fid, green, closure, *, reason, operation_id, plan_hash, decision_id, as_json=False) -> int:
+    from .proof_history import ProofHistoryError
+    from .proof_maintenance import apply_terminal_proof
+    from .workspace import WorkspaceError
+
+    try:
+        result = apply_terminal_proof(Path(".harness"), fid, green, closure, reason=reason,
+            operation_id=operation_id, plan_hash=plan_hash, decision_id=decision_id)
+    except (ProofHistoryError, evidence_validator.EvidenceValidationError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except (OSError, WorkspaceError) as exc:
+        committed = "PROOF_MAINTENANCE_COMMITTED" in getattr(exc, "__notes__", ())
+        status = "committed=true" if committed else "committed=unknown"
+        print(f"PROOF_MAINTENANCE_PUBLICATION_FAILED: {status}; recovery_required", file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps(result, sort_keys=True, ensure_ascii=False, indent=None if as_json else 2))
+    except (OSError, UnicodeError):
+        print("PROOF_MAINTENANCE_OUTPUT_FAILED: operation already completed; retry original request", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -3164,7 +3240,7 @@ def cmd_task_new(task_id: str, title: str = "") -> int:
         archive = (
             staged
             / "history"
-            / f"{old['task']['id']}-{datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+            / f"{old['task']['id']}-{datetime.datetime.now(datetime.UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
         )
         archive.mkdir(parents=True, exist_ok=False)
         for name in (
@@ -3206,7 +3282,7 @@ def cmd_task_new(task_id: str, title: str = "") -> int:
         task["task"]["id"] = task_id
         task["task"]["title"] = title
         task["timestamps"]["created_at"] = datetime.datetime.now(
-            datetime.timezone.utc
+            datetime.UTC
         ).isoformat()
         initialize_task_git(task, head)
         restore_architecture_mode(staged, architecture_mode)
@@ -3227,6 +3303,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
     """Atomically archive active task and publish replacement task."""
     import re
     import shutil
+
     import yaml
 
     if not re.fullmatch(r"TASK-[0-9]+", task_id):
@@ -3255,7 +3332,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
             print(f"OK: recovered {old_id}, created {task_id}")
             return 0
         staged = replacement_workspace(harness_dir)
-        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime(
+        timestamp = datetime.datetime.now(datetime.UTC).strftime(
             "%Y%m%dT%H%M%S%fZ"
         )
         archive = staged / "history" / f"{old_id}-{timestamp}"
@@ -3280,7 +3357,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
                     source, archive / name
                 ) if source.is_dir() else shutil.copy2(source, archive / name)
         audit = {
-            "recovered_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "recovered_at": datetime.datetime.now(datetime.UTC).isoformat(),
             "reason": reason,
             "previous_task_id": old_id,
             "previous_state": old.get("state"),
@@ -3307,7 +3384,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
         task["task"]["id"] = task_id
         task["task"]["title"] = title
         task["timestamps"]["created_at"] = datetime.datetime.now(
-            datetime.timezone.utc
+            datetime.UTC
         ).isoformat()
         initialize_task_git(task, head)
         restore_architecture_mode(staged, architecture_mode)
@@ -3448,7 +3525,7 @@ def cmd_authorize(action: str, granted: bool) -> int:
         records.setdefault(name, _authorization_record())
     records[action] = {
         "granted": granted,
-        "granted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "granted_at": datetime.datetime.now(datetime.UTC).isoformat(),
         "source": "user",
     }
     save_task(harness_dir, task)
@@ -3529,8 +3606,8 @@ def cmd_evidence_plan(json_output: bool, *, preflight_request: 'PreflightRequest
 
 
 def cmd_impact_reconcile(args) -> int:
-    from .context.model import ContextBuildError
     from ._scope_replay import TestScopeError
+    from .context.model import ContextBuildError
     from .test_scope import apply_reconciliation, plan_reconciliation
 
     try:

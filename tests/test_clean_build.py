@@ -60,7 +60,17 @@ def test_dirty_build_cache_is_not_packaged_or_deleted(tmp_path):
        env={k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "PYTHONHOME"}})
     assert result.returncode == 0, result.stdout + result.stderr
     with zipfile.ZipFile(next(dist.glob("*.whl"))) as archive:
-        assert "harness/removed_module.py" not in archive.namelist()
+        names = set(archive.namelist())
+        assert "harness/removed_module.py" not in names
+        assert "harness/schemas/finding-proof-maintenance-event.schema.json" in names
+        assert "harness/proof_history.py" in names
+        assert "harness/proof_maintenance.py" in names
+        assert "harness/publication_owned_directory.py" in names
+        assert not any(
+            "/proof-maintenance/" in name
+            or name.startswith((".harness/", "proof-maintenance/"))
+            for name in names
+        )
         for name in archive.namelist():
             if name.startswith("harness/") and not name.endswith("/"):
                 assert archive.read(name) == (source / "src" / name).read_bytes()

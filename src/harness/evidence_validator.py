@@ -5,12 +5,13 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 from .context.telemetry import instrument
-from .execution_proof import requires_test_execution, valid as valid_test_execution
+from .execution_proof import requires_test_execution
+from .execution_proof import valid as valid_test_execution
 
 
 class EvidenceValidationError(Exception):
@@ -31,7 +32,7 @@ class ReuseRequest:
 
 def _schema_valid(record: object) -> bool:
     try:
-        validate(record, read_schema("evidence.schema.json"))
+        validate_resource("evidence.schema.json", record)
     except (OSError, json.JSONDecodeError, ValidationError):
         return False
     return True
@@ -113,7 +114,7 @@ def _projection(
     require_test_execution=False,
 ) -> EvidenceProjection:
     try:
-        validate(record, read_schema("evidence.schema.json"))
+        validate_resource("evidence.schema.json", record)
     except (OSError, json.JSONDecodeError, ValidationError):
         return EvidenceProjection(
             EvidenceStatus.INVALID,
@@ -238,6 +239,19 @@ def validate_evidence(
         _fail("REGRESSION_TEST_MISMATCH")
 
 
+def _require_critical_related_approval(finding: dict) -> None:
+    """Preserve explicit critical policy without reading noncritical closure."""
+    if finding.get("severity") != "critical":
+        return
+    approval = finding.get("closure")
+    if (not isinstance(approval, dict) or approval.get("mode") != "related"
+            or approval.get("critical_related_approved") is not True
+            or approval.get("source") != "user"
+            or not isinstance(approval.get("approved_at"), str)
+            or not approval["approved_at"].strip()):
+        _fail("CRITICAL_RELATED_APPROVAL_REQUIRED")
+
+
 def validate_finding_closure_evidence(
     finding, record, impact, *, current_head, current_workspace
 ):
@@ -259,14 +273,7 @@ def validate_finding_closure_evidence(
     covered = set(record.get("covered_tests", []))
     if not required or not required <= covered:
         _fail("RELATED_TEST_COVERAGE_MISSING")
-    if finding.get("severity") == "critical":
-        approval = finding.get("closure")
-        if (not isinstance(approval, dict) or approval.get("mode") != "related"
-                or approval.get("critical_related_approved") is not True
-                or approval.get("source") != "user"
-                or not isinstance(approval.get("approved_at"), str)
-                or not approval["approved_at"].strip()):
-            _fail("CRITICAL_RELATED_APPROVAL_REQUIRED")
+    _require_critical_related_approval(finding)
 
 
 def validate_finding_closure_batch(finding, records, impact, *, current_head, current_workspace):
@@ -283,9 +290,4 @@ def validate_finding_closure_batch(finding, records, impact, *, current_head, cu
     covered = {test for record in records for test in record.get('covered_tests', [])}
     if not required or not required <= covered:
         _fail('RELATED_TEST_COVERAGE_MISSING')
-    if finding.get('severity') == 'critical':
-        approval = finding.get('closure')
-        if (not isinstance(approval, dict) or approval.get('mode') != 'related'
-                or approval.get('critical_related_approved') is not True or approval.get('source') != 'user'
-                or not isinstance(approval.get('approved_at'), str) or not approval['approved_at'].strip()):
-            _fail('CRITICAL_RELATED_APPROVAL_REQUIRED')
+    _require_critical_related_approval(finding)

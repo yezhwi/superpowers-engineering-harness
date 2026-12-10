@@ -326,6 +326,57 @@ review, native lifecycle or final Gate. Q3 re-entry after frozen realignment may
 resume a replay-valid terminal prefix plus pending suffix; it never clears history
 or permits arbitrary nonempty Plan fingerprint updates.
 
+### Explicit terminal Finding proof maintenance
+
+When a `VERIFIED` or `CLOSED` `adversarial` Finding in the current task becomes
+stale only because later commits or workspace edits superseded its historical
+RED commit/workspace, operators may run explicit proof maintenance in tasks
+currently in `IMPLEMENTING`, `VERIFYING`, or `REVIEWING` only (never archived,
+cross-task, non-adversarial, or `BLOCKED`/`GATING`/`CONVERGED`/`DONE` tasks):
+
+```bash
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<why proof is maintained>" --dry-run --json
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<why proof is maintained>" --apply --operation-id <32hex> \
+  --plan-hash <sha256> --decision DEC-nnn
+```
+
+`--dry-run` performs zero writes and never creates `.harness/proof-maintenance`.
+`--apply` requires a user-selected `ACCEPTED` Decision binding the exact preview
+hash, raw nonempty `--reason`, current exact GREEN receipt, current closure
+(single or 2–64 canonical batch), current `impact.required_tests`, and whole
+regression test file SHA-256. Maintenance events are stored under the dedicated
+`.harness/proof-maintenance/<operation_id>.json` namespace using
+`finding-proof-maintenance-event.schema.json`; they are never scanned as
+`.harness/evidence/*.json` (placing a maintenance event under `evidence/` fails
+`CONTEXT_SCHEMA_INVALID`), and Context loads only exact Finding-referenced
+events.
+
+Source registration records local operator-reviewed provenance of immutable
+historical RED/GREEN receipts rather than cryptographic attestation; read-only
+Git ancestry (`merge-base --is-ancestor`) allows non-strict ancestry
+(`origin_head == current_head`) and rejects unresolved or non-ancestor commits
+(`PROOF_ORIGIN_NOT_ANCESTOR`, `PROOF_ORIGIN_UNRESOLVED`). Maintenance never
+migrates single/batch closure format, never changes Finding status,
+`confirmed_at`, or `verified_at`, never fabricates RED or auto-approval, and
+keeps existing Finding-level `critical` related approval separate and unchanged.
+Size and history limits are 1 MiB per Finding, 4 MiB per event, at most 64
+events per Finding, and 32 MiB deduplicated history payload
+(`PROOF_PAYLOAD_LIMIT`, `PROOF_HISTORY_LIMIT`), while existing batch closure
+limits (2–64 receipts, 4 MiB each, 16 MiB total) remain unchanged. Re-running
+`--apply` with the latest committed `operation_id`, `plan_hash`, `decision`, and
+identical canonical inputs is idempotent (`PROOF_MAINTENANCE_COMMITTED`) while
+rejecting key, byte, workspace, or directory drift
+(`PROOF_MAINTENANCE_OPERATION_CONFLICT`, `PROOF_DIRECTORY_PRECONDITION_CHANGED`).
+First-time creation of `.harness/proof-maintenance` uses fixed-purpose v4 owned
+no-follow mkdir inside the same publication transaction with abort-only
+identity/namespace recovery that preserves unknown objects. Gate routes
+maintained Findings through a mutually exclusive `validate_terminal_proof` path
+(replacing the legacy current-HEAD RED check while still strictly checking
+current GREEN, closure, current `impact.required_tests`, and critical approval);
+proof maintenance never grants task-level Gate PASS.
+
 **Gate and Finding contract:** Only `harness gate` evaluates or persists product Gate results; direct `python scripts/quality_gate.py` is disabled. Persisted Findings require an explicit category (`adversarial`, `diagnosability`, `complexity`, or `interface`); category-less legacy records fail with `MIGRATION_REQUIRED`. `finding.schema.json` was removed; use category-specific schemas.
 
 ### Iron laws

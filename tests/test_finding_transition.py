@@ -5,6 +5,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
@@ -558,3 +559,43 @@ def test_cli_rejects_skip(tmp_path):
         == 1
     )
     assert status(h) == "PROPOSED"
+
+
+def test_transition_refuses_mutating_maintained_verified_finding(tmp_path):
+    h = setup(tmp_path)
+    finding_path = h / "findings" / "fnd-001.yaml"
+    doc = yaml.safe_load(finding_path.read_text())
+    doc.update(
+        status="VERIFIED",
+        test="tests/test_x.py::test_x",
+        regression_test={
+            "path": "tests/test_x.py::test_x",
+            "red_evidence": "red.json",
+            "green_evidence": "green.json",
+        },
+        evidence="full.json",
+        confirmed_at="2026-11-02T00:00:00+00:00",
+        verified_at="2026-11-02T00:01:00+00:00",
+        proof_maintenance={
+            "version": 1,
+            "origin": {
+                "operation_id": "a" * 32,
+                "finding_sha256": "sha256:" + "b" * 64,
+            },
+            "events": [
+                {
+                    "ref": f"proof-maintenance/{'a' * 32}.json",
+                    "sha256": "sha256:" + "c" * 64,
+                }
+            ],
+        },
+    )
+    finding_path.write_text(yaml.safe_dump(doc, sort_keys=False))
+    before_bytes = finding_path.read_bytes()
+    before_inode = finding_path.stat().st_ino
+
+    result = cli(tmp_path, "finding", "transition", "FND-001", "CLOSED")
+    assert result.returncode == 2
+    assert "PROOF_MAINTENANCE" in result.stderr
+    assert finding_path.read_bytes() == before_bytes
+    assert finding_path.stat().st_ino == before_inode

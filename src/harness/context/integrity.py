@@ -1,16 +1,17 @@
 """Fail-closed validation of full Context before any CLI publication exists."""
 
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Protocol
 
 import yaml
-from jsonschema import ValidationError, validate
+from jsonschema import ValidationError
 
 from harness import source_access
 from harness.blockers import blocker_document
 from harness.quality_gate import OPEN_FINDING_STATUSES
-from harness.schema_resources import read_schema
+from harness.schema_resources import validate_resource
 
 from .builder import build_control_core, layer0_decisions
 from .escalation import effective_policy
@@ -27,9 +28,8 @@ class ContextIntegrityChecker(Protocol):
 
 
 def _schema(document) -> None:
-    schema = read_schema("context.schema.json")
     try:
-        validate(document, schema)
+        validate_resource("context.schema.json", document)
     except ValidationError as exc:
         raise ContextBuildError("CONTEXT_SCHEMA_INVALID", str(exc.message)) from exc
 
@@ -159,7 +159,12 @@ def resolve_reference(repo_root: Path, reference: dict) -> None:
 
 
 def _resolve_storage_reference(repo_root: Path, reference: dict) -> None:
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     try:
         token = reference["storage"]
@@ -190,6 +195,10 @@ def _resolve_storage_reference(repo_root: Path, reference: dict) -> None:
         raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "cannot resolve archive reference") from error
 
 
+_RAW_CONTROL_GROUPS = frozenset({"requirements", "invariants", "decisions", "findings"})
+_RAW_WORKING_GROUPS = frozenset({"requirements", "decisions", "findings"})
+
+
 def _references(root: Path, value) -> None:
     if isinstance(value, dict):
         if "ref" in value:
@@ -199,6 +208,21 @@ def _references(root: Path, value) -> None:
     elif isinstance(value, list):
         for child in value:
             _references(root, child)
+
+
+def _document_references(root: Path, document: dict) -> None:
+    """Resolve Context pointers without misreading nested domain record fields."""
+    for key, value in document.items():
+        if key == "control" and isinstance(value, dict):
+            for control_key, child in value.items():
+                if control_key not in _RAW_CONTROL_GROUPS:
+                    _references(root, child)
+        elif key == "working" and isinstance(value, dict):
+            for working_key, child in value.items():
+                if working_key not in _RAW_WORKING_GROUPS:
+                    _references(root, child)
+        else:
+            _references(root, value)
 
 
 def _same(actual, expected, detail: str) -> None:
@@ -260,7 +284,7 @@ def _check_document(source: AuthoritativeContext, document: dict, root: Path) ->
         "altered live gate",
     )
     _same(core["evidence"], source.evidence, "altered evidence")
-    _references(root, document)
+    _document_references(root, document)
     # Compare remaining projection fields after resolving refs, so broken refs
     # retain their actionable error code rather than an opaque equality failure.
     expected = build_control_core(source)

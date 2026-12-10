@@ -34,6 +34,195 @@ def proposal(*, topic: str = "cache", recommendation: str = "redis") -> dict:
     }
 
 
+def maintenance_record():
+    """Complete unpublished wire input, not a receipt or real maintenance grant."""
+    import hashlib
+    import json
+
+    digest = "sha256:" + "a" * 64
+    receipt = lambda ref: {"ref": ref, "sha256": digest, "head": "1" * 40,
+                           "workspace": digest}
+    required = ["tests/test_x.py"]
+    preview = {
+        "version": 1, "operation_id": "0" * 32, "task_id": "TASK-042",
+        "finding_id": "FND-001", "finding_status": "CLOSED",
+        "before_finding_sha256": digest, "immutable_finding_sha256": digest,
+        "origin": {"operation_id": "0" * 32, "finding_sha256": digest},
+        "prior_events": [],
+        "registered_receipts": [
+            {**receipt("green.json"), "expected_success": True,
+             "subject": {"kind": "finding", "id": "FND-001"},
+             "test": "tests/test_x.py::test_x", "execution_sha256": digest},
+            {**receipt("red.json"), "expected_success": False,
+             "subject": {"kind": "finding", "id": "FND-001"},
+             "test": "tests/test_x.py::test_x", "execution_sha256": digest},
+        ],
+        "old_green": receipt("green.json"), "new_green": receipt("new-green.json"),
+        "proof_kind": "single", "old_closure": [receipt("closure.json")],
+        "new_closure": [receipt("new-closure.json")],
+        "target_head": "1" * 40, "target_workspace": digest,
+        "directory_before": {"state": "absent"},
+        "required_tests": required,
+        "required_tests_sha256": "sha256:" + hashlib.sha256(
+            json.dumps(required, separators=(",", ":")).encode()).hexdigest(),
+        "regression_test": "tests/test_x.py::test_x",
+        "regression_file_sha256": digest,
+        "previous_regression_file_sha256": None,
+        "reason": "  Explicit source review 中文  ",
+        "source_review": {"legacy_sources_and_scenario_confirmed": True,
+                          "current_test_scenario_confirmed": True},
+    }
+    grant = {"version": 1, "operation": "MAINTAIN_TERMINAL_PROOF", "preview": preview,
+             "preview_sha256": "sha256:" + hashlib.sha256(json.dumps(
+                 preview, sort_keys=True, separators=(",", ":"),
+                 ensure_ascii=False, allow_nan=False).encode()).hexdigest()}
+    return {"id": "DEC-001", "task_id": "TASK-042", "status": "ACCEPTED",
+            "topic": "Terminal proof maintenance", "question": "Accept exact preview?",
+            "context": ["Unpublished Schema input only"],
+            "options": [{"id": "maintain", "description": "Exact preview only",
+                         "proof_maintenance_authorization": grant},
+                        {"id": "keep", "description": "No maintenance"}],
+            "recommendation": {"option": "maintain", "reasons": ["Source reviewed"],
+                               "tradeoffs": []},
+            "selected": {"option": "maintain", "source": "accepted_recommendation",
+                         "decided_by": "user"},
+            "scope": ["FND-001"], "constraints": [], "created_at": "created",
+            "accepted_at": "accepted", "supersedes": None, "superseded_by": None}
+
+
+@pytest.fixture
+def maintenance_decision():
+    return maintenance_record()
+
+
+def test_maintenance_grant_schema_accepts_complete_preview(maintenance_decision):
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    assert Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+def other_authorization(kind):
+    digest = "sha256:" + "a" * 64
+    if kind == "storage_authorization":
+        return {"version": 1, "task_id": "TASK-042", "workspace_id": "0" * 32,
+                "store_id": None, "operation": "ACTIVATE", "plan_digest": digest,
+                "scope_digest": digest}
+    if kind == "plan_surface_authorization":
+        from test_plan_surface_preview import grant, wire_preview
+
+        return grant(wire_preview())
+    return {"version": 1, "task_id": "TASK-042", "operation": "MIGRATE",
+            "expected_impact_hash": digest, "contract_hash": digest,
+            "original_source": None, "retirements": [], "bindings": [], "plan_refs": []}
+
+
+@pytest.mark.parametrize("position", [0, 1], ids=["selected", "unselected"])
+@pytest.mark.parametrize("kind", ["test_scope_authorization", "storage_authorization",
+                                  "plan_surface_authorization"])
+def test_maintenance_grant_schema_rejects_mixed_option(maintenance_decision, position, kind):
+    from copy import deepcopy
+
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    grant = deepcopy(maintenance_decision["options"][0]["proof_maintenance_authorization"])
+    option = maintenance_decision["options"][position]
+    option["proof_maintenance_authorization"] = grant
+    option[kind] = other_authorization(kind)
+    assert not Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+@pytest.mark.parametrize("kinds", [("test_scope_authorization",), ("storage_authorization",),
+                                   ("test_scope_authorization", "storage_authorization"),
+                                   ("plan_surface_authorization",)])
+def test_maintenance_schema_preserves_other_grants_and_legacy_combination(maintenance_decision, kinds):
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    option = maintenance_decision["options"][0]
+    del option["proof_maintenance_authorization"]
+    option.update({kind: other_authorization(kind) for kind in kinds})
+    assert Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+@pytest.mark.parametrize("field", list(maintenance_record()["options"][0]["proof_maintenance_authorization"]["preview"]))
+def test_maintenance_grant_schema_requires_every_preview_field(maintenance_decision, field):
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    del maintenance_decision["options"][0]["proof_maintenance_authorization"]["preview"][field]
+    assert not Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+@pytest.mark.parametrize("path,value", [
+    (("version",), True), (("operation_id",), "A" * 32),
+    (("task_id",), "TASK-042\n"), (("finding_id",), "FND-001\n"),
+    (("finding_status",), "FIXED"), (("target_head",), "1" * 40 + "\n"),
+    (("before_finding_sha256",), "sha256:" + "a" * 64 + "\n"),
+    (("regression_file_sha256",), "bad"), (("previous_regression_file_sha256",), "bad"),
+    (("publication_id",), "0" * 32), (("reason",), " \t\n"),
+    (("directory_before",), None), (("directory_before",), {"state": "file"}),
+    (("directory_before",), {"state": "absent", "inode": 3}),
+    (("directory_before",), {"state": "existing", "device": True, "inode": 3}),
+    (("directory_before",), {"state": "existing", "device": 0, "inode": False}),
+    (("directory_before",), {"state": "existing", "device": -1, "inode": 3}),
+    (("directory_before",), {"state": "existing", "device": 0, "inode": 0}),
+    (("directory_before",), {"state": "existing", "device": 0, "inode": 3, "path": "/tmp"}),
+    (("source_review", "legacy_sources_and_scenario_confirmed"), False),
+    (("source_review", "current_test_scenario_confirmed"), 1),
+    (("source_review", "unknown"), True),
+    (("source_review",), {"current_test_scenario_confirmed": True}),
+    (("old_green", "ref"), "../green.json"), (("old_green", "ref"), ".."),
+    (("old_green", "ref"), "."), (("old_green", "ref"), "\\green.json"),
+    (("old_green", "ref"), "green\x00.json"), (("old_green", "ref"), "/green.json"),
+    (("new_green", "ref"), "green.json\n"), (("new_green", "unknown"), True),
+    (("origin", "unknown"), True), (("registered_receipts",), []),
+    (("required_tests",), []), (("required_tests",), ["x.py", "x.py"]),
+    (("old_closure",), []), (("new_closure",), []),
+])
+def test_maintenance_grant_schema_rejects_malformed_preview(maintenance_decision, path, value):
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    node = maintenance_decision["options"][0]["proof_maintenance_authorization"]["preview"]
+    for key in path[:-1]:
+        node = node[key]
+    node[path[-1]] = value
+    assert not Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+@pytest.mark.parametrize("field,value", [("version", True), ("operation", "APPEND_SURFACES"),
+                                        ("preview_sha256", "sha256:" + "a" * 64 + "\n"),
+                                        ("unknown", "private payload")])
+def test_maintenance_grant_schema_closes_grant_envelope(maintenance_decision, field, value):
+    from jsonschema import Draft7Validator
+
+    from harness.schema_resources import read_schema
+
+    maintenance_decision["options"][0]["proof_maintenance_authorization"][field] = value
+    assert not Draft7Validator(read_schema("decision.schema.json")).is_valid(maintenance_decision)
+
+
+def test_native_decision_can_propose_and_accept_exact_maintenance_payload(tmp_path, maintenance_decision):
+    from harness.decision import accept, propose
+    from harness.proof_history import _selected_maintenance_grant
+
+    root = setup_harness(tmp_path)
+    body = {key: maintenance_decision[key] for key in
+            ("topic", "question", "context", "options", "recommendation", "scope", "constraints")}
+    created = propose(root, body)
+    assert created["status"] == "PROPOSED" and created["selected"] is None
+    accepted = accept(root, created["id"], "maintain", "accepted_recommendation")
+    expected = maintenance_decision["options"][0]["proof_maintenance_authorization"]
+    assert _selected_maintenance_grant(accepted, task_id="TASK-042", decision_id=created["id"]) == expected
+
+
 def test_first_decision_write_creates_metadata_index(tmp_path):
     from harness.decision import propose
 

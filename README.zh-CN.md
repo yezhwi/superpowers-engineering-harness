@@ -305,6 +305,44 @@ major 不读取、不要求该批准。批准时间仅需非空，不新增时�
 批次回归不能替代独立 RED/GREEN、审查、原生生命周期或最终 Gate。Q3 重新封存后仅允许可重放的
 终结前缀与未启动后缀续跑，不清历史，也不开放任意非空 Plan 指纹同步。
 
+### 终态 Finding 证明的显式维护
+
+当当前任务中已处于 `VERIFIED` 或 `CLOSED` 的 `adversarial` Finding 仅因后续提交或工作区变更
+导致历史 RED 提交/工作区过期时，操作者仅可在当前任务处于 `IMPLEMENTING`、`VERIFYING` 或
+`REVIEWING` 三个状态时执行显式证明维护（禁止归档任务、跨任务、非 adversarial 类或
+`BLOCKED`/`GATING`/`CONVERGED`/`DONE` 等非白名单状态）：
+
+```bash
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<维护原因>" --dry-run --json
+harness finding maintain-proof FND-nnn --green green.json --evidence closure.json \
+  --reason "<维护原因>" --apply --operation-id <32hex> \
+  --plan-hash <sha256> --decision DEC-nnn
+```
+
+`--dry-run` 严格零写入且绝不创建 `.harness/proof-maintenance`；`--apply` 必须提供用户显式选中的
+`ACCEPTED` Decision，精确绑定预览摘要、原始非空 `--reason`、当前精确 GREEN 回执、当前闭环
+（单份或 2–64 份规范批次）、当前 `impact.required_tests` 与整个回归测试文件 SHA-256。维护事件
+存放在独立命名空间 `.harness/proof-maintenance/<operation_id>.json`（独立 Schema
+`finding-proof-maintenance-event.schema.json`），绝不进入 `.harness/evidence/*.json` 通用扫描
+（将维护事件误放入 `evidence/` 仍以 `CONTEXT_SCHEMA_INVALID` 拒绝）；Context 仅按 Finding 精确引用
+读取事件。
+
+来源登记记录的是本地操作者审阅后的不可变历史 RED/GREEN 来源事实，而非密码学认证；只读 Git 祖先校验
+（`merge-base --is-ancestor`）允许非严格祖先（`origin_head == current_head`），不可解析或非祖先
+提交一律拒绝（`PROOF_ORIGIN_NOT_ANCESTOR`、`PROOF_ORIGIN_UNRESOLVED`）。维护不做单份/批次格式迁移，
+不改变 Finding 状态与原 `confirmed_at`/`verified_at`，不伪造 RED 或自动批准，并保持既有 Finding 级
+`critical` related 审批分离不变。预算上限为单条 Finding 不超过 1 MiB、单事件不超过 4 MiB、单条
+Finding 最多 64 次维护、单次验证去重历史载荷不超过 32 MiB（`PROOF_PAYLOAD_LIMIT`、
+`PROOF_HISTORY_LIMIT`），既有闭环批次上限（2–64 份、单份 4 MiB、合计 16 MiB）保持不变。使用最新已提交
+的 `operation_id`、`plan_hash`、`decision` 及相同规范输入重试 `--apply` 具幂等性
+（`PROOF_MAINTENANCE_COMMITTED`），而键/字节/工作区/目录身份漂移一律拒绝
+（`PROOF_MAINTENANCE_OPERATION_CONFLICT`、`PROOF_DIRECTORY_PRECONDITION_CHANGED`）。首次创建
+`.harness/proof-maintenance` 使用固定用途 v4 owned no-follow mkdir，与 Finding 和事件处于同一发布
+事务，仅在 abort 时按身份与命名空间恢复并保留未知对象。Gate 对已维护 Finding 走互斥的
+`validate_terminal_proof` 分流（替代旧 current-HEAD RED 检查，同时继续严格校验当前 GREEN、当前闭环、
+当前 `impact.required_tests` 与 critical 审批）；证明维护本身不会赋予整任务 Gate PASS。
+
 **Gate 与 Finding 契约：** 只有 `harness gate` 可以评估或持久化产品 Gate 结果；直接运行 `python scripts/quality_gate.py` 已禁用。持久化 Finding 必须显式声明 category（`adversarial`、`diagnosability`、`complexity` 或 `interface`）；无 category 的旧记录以 `MIGRATION_REQUIRED` 失败。`finding.schema.json` 已删除，改用分类 Schema。
 
 ### 铁律
