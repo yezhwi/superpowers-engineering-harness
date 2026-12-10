@@ -89,7 +89,7 @@ def runtime_metadata() -> dict[str, str]:
     }
 
 
-_KUBECTL_NAMES = frozenset({"kubectl", "kubectl.exe"})
+_KUBECTL_NAMES = frozenset({"kubectl"})
 _KUBECTL_SKIP_FLAGS = frozenset(
     {"--context", "--kubeconfig", "--cluster", "--user"}
 )
@@ -375,7 +375,7 @@ def _load_npm_script(cwd: Path, name: str) -> str | None:
 
 
 def _npm_run_span(tokens: list[str], index: int) -> tuple[str, int, int] | None:
-    if Path(tokens[index]).name not in {"npm", "npm.cmd"}:
+    if Path(tokens[index]).name != "npm":
         return None
     if tokens[index + 1 : index + 2] != ["run"]:
         return None
@@ -470,7 +470,7 @@ def _iter_test_tokens(
             current = Path(os.path.normpath(str(current)))
             index += 2
             continue
-        if Path(token).name in {"npm", "npm.cmd"} and tokens[index + 1 : index + 2] == [
+        if Path(token).name == "npm" and tokens[index + 1 : index + 2] == [
             "run"
         ]:
             parsed = _npm_run_span(tokens, index)

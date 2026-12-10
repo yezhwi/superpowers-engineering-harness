@@ -203,7 +203,7 @@ def interpret(stdout, returncode, attempt, *, timed_out=False):
 def run_report(command, attempt, path_map, spawn):
     """spawn(argv, stdin) -> (returncode, stdout, stderr) or raises subprocess.TimeoutExpired."""
     argv = kubectl_argv(command, attempt, path_map)
-    if Path(argv[0]).name not in {"kubectl", "kubectl.exe"}:
+    if Path(argv[0]).name != "kubectl":
         raise ContainerRefusal("CONTAINER_TRANSPORT_REQUIRED")
     reporter = Path(__file__).with_name("container_reporter.py").read_bytes()
     try:

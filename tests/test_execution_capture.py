@@ -67,7 +67,6 @@ def test_report_transport_is_bounded_and_fail_closed(tmp_path, monkeypatch, vari
     assert (proof is not None) is (variant == "valid")
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX process-group lifecycle")
 @pytest.mark.parametrize("entry", ["reporter", "measurement"])
 @pytest.mark.parametrize("failure", ["timeout", "cancel"])
 @pytest.mark.parametrize("ignore_term", [False, True])
@@ -88,8 +87,9 @@ def test_failed_command_stops_owned_descendants(tmp_path, monkeypatch, entry, fa
     child.write_text(
         "import os, signal, time\nfrom pathlib import Path\n"
         + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if ignore_term else "")
-        + f"Path({str(ready)!r}).write_text(str(os.getpid()))\n"
+        + f"with Path({str(activity)!r}).open('a') as stream: stream.write('x')\n"
         + "print('started', flush=True)\n"
+        + f"Path({str(ready)!r}).write_text(str(os.getpid()))\n"
         + "while True:\n"
         + f"    with Path({str(activity)!r}).open('a') as stream: stream.write('x')\n"
         + "    time.sleep(.02)\n"
@@ -116,13 +116,13 @@ def test_failed_command_stops_owned_descendants(tmp_path, monkeypatch, entry, fa
     try:
         if entry == "measurement":
             record = collect_evidence._collect("build", collect_evidence._TrustedLocalCommand(command),
-                                               timeout_seconds=.3)
+                                               timeout_seconds=.6)
             assert record["error"] == ("EVIDENCE_COMMAND_TIMEOUT" if failure == "timeout" else "EVIDENCE_COMMAND_CANCELLED")
             if failure == "timeout":
                 assert "started" in record["stdout_tail"]
         else:
             with pytest.raises(subprocess.TimeoutExpired if failure == "timeout" else KeyboardInterrupt):
-                execution_capture.run(command, .3, repo)
+                execution_capture.run(command, .6, repo)
         assert ready.exists(), "child did not reach execution"
         before = activity.read_bytes()
         time.sleep(.15)
@@ -157,3 +157,12 @@ def test_cleanup_failure_does_not_replace_primary_timeout(tmp_path, monkeypatch,
 def test_command_runner_keeps_nonzero_measurement_and_output():
     result = execution_capture.run_command("printf out; printf err >&2; exit 7", timeout=5)
     assert (result.returncode, result.stdout, result.stderr) == (7, "out", "err")
+
+
+@pytest.mark.parametrize("non_macos", ["linux", "win32", "freebsd14"])
+def test_execution_capture_rejects_non_macos_platform(monkeypatch, non_macos):
+    from harness.publication_fs import PublicationUnsupported
+
+    monkeypatch.setattr(execution_capture.sys, "platform", non_macos, raising=False)
+    with pytest.raises(PublicationUnsupported):
+        execution_capture.run_command("printf should-not-run", timeout=5)

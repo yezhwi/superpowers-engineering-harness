@@ -165,9 +165,10 @@ def test_monitor_failure_still_counts_spawn_and_cleans_real_child(tmp_path, monk
     assert report['exit_code'] is not None
 
 
-def test_non_posix_is_explicit_and_does_not_spawn(tmp_path, monkeypatch):
+@pytest.mark.parametrize('non_macos', ['linux', 'linux2', 'win32', 'freebsd14'])
+def test_non_macos_is_explicit_and_does_not_spawn(tmp_path, monkeypatch, non_macos):
     module = probe_module()
-    monkeypatch.setattr(module, '_posix', lambda: False)
+    monkeypatch.setattr(module.sys, 'platform', non_macos)
     report = module.probe_launcher(tmp_path / 'unused', cwd=tmp_path)
     assert report['status'] == 'UNSUPPORTED_PLATFORM'
     assert report['spawn_attempts'] == 0

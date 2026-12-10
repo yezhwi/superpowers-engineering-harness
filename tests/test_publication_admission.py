@@ -1863,8 +1863,7 @@ def test_telemetry_lock_uses_private_0700_directory_and_rejects_symlinks(
         assert stat.S_ISDIR(info.st_mode)
         assert not stat.S_ISLNK(info.st_mode)
         assert stat.S_IMODE(info.st_mode) == 0o700
-        if hasattr(os, "geteuid"):
-            assert info.st_uid == os.geteuid()
+        assert info.st_uid == os.geteuid()
 
     custom_dir = tmp_path / "custom-locks"
     custom_dir.mkdir(mode=0o755)
@@ -1900,3 +1899,17 @@ def test_telemetry_lock_uses_private_0700_directory_and_rejects_symlinks(
                 pass
     finally:
         world_writable.chmod(0o700)
+
+    # Non-macOS platform must fail closed with PublicationUnsupported, and XDG_RUNTIME_DIR is ignored
+    xdg_dir = tmp_path / "xdg-ignored"
+    xdg_dir.mkdir(mode=0o700)
+    monkeypatch.delenv("HARNESS_LOCK_DIR", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg_dir))
+    assert tl.lock_directory() != xdg_dir / "harness-locks"
+
+    from harness.publication_fs import PublicationUnsupported
+
+    monkeypatch.setattr(tl.sys, "platform", "linux", raising=False)
+    with pytest.raises(PublicationUnsupported):
+        with tl.telemetry_lock(repo_harness):
+            pass

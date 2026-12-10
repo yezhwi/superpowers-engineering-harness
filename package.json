@@ -3,6 +3,9 @@
 	"version": "0.3.2",
 	"description": "Pi skills for deterministic, evidence-backed engineering workflows; requires the separately installed Harness CLI.",
 	"license": "Apache-2.0",
+	"os": [
+		"darwin"
+	],
 	"author": {
 		"name": "Yezhiwei"
 	},

@@ -593,7 +593,7 @@ def test_status_has_no_blind_except_and_reports_corrupt_decisions_explicitly(
     (dec_dir / "index.yaml").unlink()
     (fnd_dir / "FND-001.yaml").unlink()
 
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
+    if os.geteuid() != 0:
         dec_dir.chmod(0o000)
         fnd_dir.chmod(0o000)
         try:

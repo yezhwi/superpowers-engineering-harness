@@ -344,22 +344,19 @@ def _open_beneath(path: Path, root: Path) -> int:
         raise OSError("source is outside root") from exc
     if not relative.parts:
         raise OSError("source is not a file")
-    nofollow = getattr(os, "O_NOFOLLOW", None)
-    if nofollow is None:
-        raise OSError("O_NOFOLLOW is unavailable")
-    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | nofollow)
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         for part in relative.parts[:-1]:
             child = os.open(
                 part,
-                os.O_RDONLY | os.O_DIRECTORY | nofollow,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
                 dir_fd=directory,
             )
             os.close(directory)
             directory = child
         return os.open(
             relative.parts[-1],
-            os.O_RDONLY | os.O_NONBLOCK | nofollow,
+            os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW,
             dir_fd=directory,
         )
     finally:

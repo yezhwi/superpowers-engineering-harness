@@ -6,12 +6,14 @@ import shlex
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
 from contextlib import suppress
 from pathlib import Path
 
 from .execution_proof import FIELDS, runs
+from .publication_fs import _unsupported
 
 LIMIT = 16 * 1024 * 1024
 _CLEANUP_SECONDS = 1.0
@@ -21,10 +23,7 @@ def _stop_command(process):
     """Bounded cleanup of our own group, not a sandbox for escaped descendants."""
     def send(sig):
         with suppress(ProcessLookupError):
-            if os.name == "posix":
-                os.killpg(process.pid, sig)
-            else:
-                process.terminate()
+            os.killpg(process.pid, sig)
 
     try:
         send(signal.SIGTERM)
@@ -32,18 +31,17 @@ def _stop_command(process):
             process.wait(timeout=_CLEANUP_SECONDS)
     finally:
         # Shell exit does not imply its descendants exited or honored TERM.
-        if os.name == "posix":
-            send(signal.SIGKILL)
-        else:
-            process.kill()
+        send(signal.SIGKILL)
         process.wait(timeout=_CLEANUP_SECONDS)
 
 
 def run_command(command, *, timeout, env=None):
-    """Run trusted shell text; preserve primary failure after bounded cleanup."""
+    """Run trusted shell text on macOS; preserve primary failure after bounded cleanup."""
+    if sys.platform != "darwin":
+        raise _unsupported()
     process = subprocess.Popen(
         command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, env=env, start_new_session=os.name == "posix",
+        text=True, env=env, start_new_session=True,
     )
     try:
         try:
@@ -106,6 +104,8 @@ def supported_command(command, depth=0):
 
 
 def run(command, timeout, repository):
+    if sys.platform != "darwin":
+        raise _unsupported()
     repository = Path(repository).resolve()
     with tempfile.TemporaryDirectory(prefix="harness-pytest-report-") as temporary:
         nonce = uuid.uuid4().hex

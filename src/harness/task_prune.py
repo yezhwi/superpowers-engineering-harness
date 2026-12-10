@@ -243,7 +243,7 @@ def _documents(root: Path) -> list[Path]:
 
 def _read_document(path: Path) -> bytes:
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_DOCUMENT_BYTES:
@@ -479,7 +479,7 @@ def _remove_entry(parent_fd: int, name: str, is_dir: bool) -> None:
 
 
 def _delete(history_fd: int, archive: dict[str, Any], counts: dict[str, int]) -> None:
-    package_fd = os.open(archive["name"], os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=history_fd)
+    package_fd = os.open(archive["name"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=history_fd)
     try:
         actual_root = os.fstat(package_fd)
         expected_root = archive["root"]
@@ -493,7 +493,7 @@ def _delete(history_fd: int, archive: dict[str, Any], counts: dict[str, int]) ->
             try:
                 traversed = []
                 for part in parts[:-1]:
-                    parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent)
+                    parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
                     opened.append(parent)
                     traversed.append(part)
                     expected_parent = expected_by_path.get("/".join(traversed))
@@ -508,7 +508,7 @@ def _delete(history_fd: int, archive: dict[str, Any], counts: dict[str, int]) ->
                 if member["kind"] == "file" and info.st_nlink != 1:
                     raise PruneError("IDENTITY_CHANGED")
                 if member["kind"] == "file":
-                    fd = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=parent)
+                    fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent)
                     try:
                         opened_file = os.fstat(fd)
                         digest = hashlib.sha256()
@@ -565,14 +565,14 @@ def apply(harness_dir: Path, supplied_plan_id: str) -> dict[str, Any]:
                 return result(task_id, plan_id, plan["reason"], counts, "refused", False)
             if not plan["candidates"]:
                 return result(task_id, plan_id, "NOOP", counts, "complete", False)
-            root_fd = os.open(harness_dir, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0))
+            root_fd = os.open(harness_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 root_info = os.fstat(root_fd)
                 expected_root = plan["root_identity"]
                 if ((root_info.st_dev, root_info.st_ino, stat.S_IFMT(root_info.st_mode)) !=
                         (expected_root["dev"], expected_root["ino"], expected_root["mode"])):
                     raise PruneError("IDENTITY_CHANGED")
-                history_fd = os.open("history", os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0), dir_fd=root_fd)
+                history_fd = os.open("history", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
                 try:
                     history_info = os.fstat(history_fd)
                     expected_history = plan["history_identity"]

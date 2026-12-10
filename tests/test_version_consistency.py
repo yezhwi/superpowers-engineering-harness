@@ -234,3 +234,32 @@ def test_github_actions_ci_workflow_and_src_utf8_text_io_discipline():
                 if not has_enc:
                     missing_utf8.append(f"{path.relative_to(REPO)}:{node.lineno}: {node.func.attr}")
     assert missing_utf8 == []
+
+
+def test_macos_only_package_metadata_and_zero_cross_platform_runtime_shims():
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    package = json.loads((REPO / "package.json").read_text(encoding="utf-8"))
+    assert "Operating System :: MacOS" in pyproject.get("classifiers", [])
+    assert package.get("os") == ["darwin"]
+
+    forbidden_tokens = (
+        "os.name",
+        "msvcrt",
+        "XDG_RUNTIME_DIR",
+        "kubectl.exe",
+        "npm.cmd",
+        'getattr(os, "O_NOFOLLOW"',
+        "getattr(os, 'O_NOFOLLOW'",
+        'getattr(os, "O_DIRECTORY"',
+        "getattr(os, 'O_DIRECTORY'",
+        'hasattr(os, "geteuid"',
+        "hasattr(os, 'geteuid'",
+    )
+    leaked = []
+    for path in sorted((REPO / "src" / "harness").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            for token in forbidden_tokens:
+                if token in line:
+                    leaked.append(f"{path.relative_to(REPO)}:{lineno}: {token}")
+    assert leaked == []

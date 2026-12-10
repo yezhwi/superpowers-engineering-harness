@@ -5,6 +5,7 @@ import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -12,10 +13,6 @@ DEADLINE_SECONDS = 10.0
 TERM_GRACE_SECONDS = 1.0
 CLEANUP_SECONDS = 1.0
 STREAM_LIMIT = 65536
-
-
-def _posix() -> bool:
-    return os.name == 'posix'
 
 
 def _termination_reason(*, timed_out: bool, output_limit: bool) -> str | None:
@@ -56,7 +53,7 @@ def probe_launcher(launcher: Path, *, cwd: Path) -> dict:
         'spawn_attempts': 0, 'exit_code': None, 'errno': None,
         'stdout': '', 'stderr': '', 'stdout_truncated': False, 'stderr_truncated': False,
     }
-    if not _posix():
+    if sys.platform != 'darwin':
         return report
     if not launcher.is_absolute() or not cwd.is_absolute():
         raise ValueError('probe paths must be absolute')

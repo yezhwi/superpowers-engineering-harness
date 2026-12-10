@@ -10,11 +10,11 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _python(venv_dir: Path) -> Path:
-    return venv_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return venv_dir / "bin/python"
 
 
 def _harness(venv_dir: Path) -> Path:
-    return venv_dir / ("Scripts/harness.exe" if os.name == "nt" else "bin/harness")
+    return venv_dir / "bin/harness"
 
 
 def test_wheel_runs_outside_checkout(tmp_path):
