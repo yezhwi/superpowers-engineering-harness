@@ -134,7 +134,7 @@ Pin a release when needed:
 curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.1
 ```
 
-Installer updates Harness-owned skills under `~/.gemini/antigravity-cli/skills/` and preserves unrelated global skills. It does not initialize a project. In each Git project, run `harness init` once, then start AGY with `agy`; use `/engineering-harness` to invoke Harness explicitly in first session.
+Installer validates Python `>= 3.11` and semver tags, serializes concurrent installs with `.install.lock` under `~/.local/share/superpowers-engineering-harness` (`AGY_INSTALL_ROOT`), installs the matching CLI into an isolated versioned venv under `versions/`, and verifies `harness --help` and `schema_versions()` before atomically switching the `~/.local/bin/harness` symlink. It stages Harness-owned skills under `~/.gemini/antigravity-cli/skills/` with backup/rollback on failure while preserving unrelated global skills. It does not initialize a project. In each Git project, run `harness init` once, then start AGY with `agy`; use `/engineering-harness` to invoke Harness explicitly in first session.
 
 ## Current workflow
 
@@ -670,6 +670,8 @@ Open HIGH complexity findings block gate. MEDIUM and LOW findings are advisory. 
 
 Q0 skips diagnosability. Q1 may perform an agent advisory business-ID, exception-context, and sensitive-data check; it is routing-only, not persisted Core/Gate proof. Q2 requires `.harness/observability.yaml` and `harness review diagnosability` only when the Contract is required. Q3 always requires valid applicability and fresh review evidence. Harness validates artifacts and Gate state; it does not provide a logging SDK, OpenTelemetry, automatic log insertion, or universal source scanning.
 
+For local CLI troubleshooting, opt-in Layer 0 diagnostics can be enabled with `HARNESS_DEBUG=1` (also accepts `true`, `yes`, or `on`): `src/harness/diagnostics.py` writes bounded (`<= 4096` chars) single-line ASCII JSONL events (dispatch, exit, CWD restore errors) directly to `stderr` without polluting `stdout` or raising on stream errors. When `HARNESS_DEBUG` is unset, CLI diagnostics remain completely silent.
+
 ## Dependencies and token use
 
 Harness depends on Superpowers worker skills, especially brainstorming, writing-plans, TDD, review, and verification. Harness controls their delivery loop; it does not duplicate them.
@@ -685,9 +687,10 @@ Caveman Mode is recommended to reduce agent output tokens. Keep code, commands, 
 - [Worked lifecycle example](docs/worked-example.md)
 - [Historical v0.1 implementation guide](docs/engineering-harness-v0.1.md)
 
-Run only impact-related tests, listed explicitly. For this package metadata area:
+Run only impact-related tests, listed explicitly, and verify repository lint (`python -m ruff check src tests`, also enforced by the macOS GitHub Actions workflow `.github/workflows/ci.yml`). For this package metadata area:
 
 ```bash
+python -m ruff check src tests
 python -m pytest tests/test_version_consistency.py tests/test_readme_docs.py -q
 ```
 

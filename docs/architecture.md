@@ -147,6 +147,40 @@ fixtures stay opaque, raw historical command paths are not rewritten, and
 read-only previews do not imply global dependency closure or physical savings.
 Store-backed destructive prune/GC requires a later separate design and grant.
 
+## Internal package layering (`src/harness/`)
+
+Runtime modules follow a strict acyclic layering with explicit seams, macOS (`darwin`) native filesystem primitives, and zero direct I/O inside `context/`:
+
+```text
+Layer 0 (stdlib-only foundations, zero upward harness.* imports)
+  ├── errors.py              shared domain exception hierarchy
+  └── diagnostics.py         opt-in HARNESS_DEBUG=1 single-line ASCII JSONL stderr channel
+
+Layer 1 (POSIX / Darwin storage & publication primitives)
+  ├── publication_fs.py      macOS-only renameatx_np exchange/no-replace & capability probes
+  ├── publication_core.py    shared dir_fd, O_NOFOLLOW, fsync, and atomic-write primitives
+  ├── source_access.py       bounded no-follow regular-file snapshot reads
+  ├── transaction.py         multi-artifact staging, publication, and recovery protocol
+  └── storage/               journal (DirectoryOperation.load_state), archive, migration (require_migration_plan), turnover
+
+Layer 2 (deterministic domain engines & isolated Context closure)
+  ├── state_machine.py       legal transition graph
+  ├── quality_gate.py        modular Gate evaluators & preflight checks
+  ├── alignment.py           contract hash & sealed freeze drift detection
+  ├── context/               dependency_closure-isolated FileContextSource, integrity (load_stable_context, project_context), store (context_paths), escalation
+  └── evidence_validator.py  product/control-plane freshness & pytest execution qualification
+
+Layer 3 (CLI & control-plane command routing)
+  ├── cli_parser.py          standalone argparse & legacy argv normalization
+  ├── cli.py                 lazy-loaded command dispatch, resilient CWD restore, exit codes
+  ├── controlplane.py        convergence authority, harness_root() seam, and dynamic monkeypatch hub
+  └── src/harness/commands/  8 domain command modules (tasks_impact, alignment_contracts,
+                             lifecycle_transitions, plan_architecture, reviews_evidence,
+                             findings_contracts, _common, __init__)
+```
+
+All control-plane command modules under `src/harness/commands/` resolve `.harness` exclusively through `controlplane.harness_root()` and look up shared collaborators dynamically via `controlplane` so existing tests and callers retain full monkeypatch parity.
+
 ## Release boundary
 
 ```text

@@ -576,3 +576,45 @@ def test_docs_describe_explicit_terminal_proof_maintenance_and_boundaries():
             or "不做单份/批次格式迁移" in normalized
         ), name
         assert "unknown objects" in normalized or "保留未知对象" in normalized, name
+
+
+def test_living_docs_cover_debug_channel_hardened_agy_ci_and_layered_architecture():
+    for name in ("README.md", "README.zh-CN.md"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        for term in (
+            "HARNESS_DEBUG=1",
+            "stderr",
+            "JSONL",
+            "install-agy.sh",
+            ".install.lock",
+            "schema_versions()",
+            "python -m ruff check src tests",
+        ):
+            assert term in text, (name, term)
+
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    v032_section = changelog.split("## 0.3.2", 1)[1].split("## 0.3.1", 1)[0]
+    for term in (
+        "HARNESS_DEBUG",
+        "diagnostics.py",
+        "publication_core.py",
+        "cli_parser.py",
+        "src/harness/commands/",
+        "install-agy.sh",
+        "python -m ruff check src tests",
+    ):
+        assert term in v032_section, ("CHANGELOG.md", term)
+
+    architecture = (REPO / "docs/architecture.md").read_text(encoding="utf-8")
+    for term in (
+        "errors.py",
+        "diagnostics.py",
+        "publication_core.py",
+        "publication_fs.py",
+        "cli_parser.py",
+        "controlplane.py",
+        "src/harness/commands/",
+        "harness_root()",
+    ):
+        assert term in architecture, ("docs/architecture.md", term)
+

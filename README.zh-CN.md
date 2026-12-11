@@ -122,7 +122,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.1
 ```
 
-安装器更新 `~/.gemini/antigravity-cli/skills/` 下 Harness 自己的 skills，保留无关全局 skills；不会初始化项目。每个 Git 项目中单独运行一次 `harness init`，再用 `agy` 启动 AGY；首次会话可用 `/engineering-harness` 显式调用 Harness。
+安装器会校验 Python `>= 3.11` 与语义化版本标签，通过 `~/.local/share/superpowers-engineering-harness`（可通过 `AGY_INSTALL_ROOT` 覆盖）下的 `.install.lock` 串行化并发安装，在 `versions/` 下创建隔离的版本化 venv，并在原子切换 `~/.local/bin/harness` 符号链接前验证 `harness --help` 与 `schema_versions()`。更新 `~/.gemini/antigravity-cli/skills/` 下 Harness 自己的 skills 时采用暂存与备份回滚，保留无关全局 skills；不会初始化项目。每个 Git 项目中单独运行一次 `harness init`，再用 `agy` 启动 AGY；首次会话可用 `/engineering-harness` 显式调用 Harness。
 
 ## 当前日常路径
 
@@ -635,6 +635,8 @@ harness review complexity --file complexity-review.yaml
 
 Q0 跳过可诊断性；Q1 可执行业务 ID、异常上下文、敏感数据的 Agent advisory 检查，但仅用于路由，不构成持久化 Core/Gate 证明。Q2 仅当 Contract 要求时创建 `.harness/observability.yaml` 并执行 `harness review diagnosability`；Q3 始终要求有效 applicability 与 fresh review evidence。Harness 校验 artifact 与 Gate，不提供日志 SDK、OpenTelemetry、自动插日志或通用源码扫描。
 
+本地排查 CLI 执行边界时，可通过 `HARNESS_DEBUG=1`（同时支持 `true`/`yes`/`on`）开启 Layer 0 按需诊断：`src/harness/diagnostics.py` 直接向 `stderr` 输出有界（`<= 4096` 字符）单行 ASCII JSONL 事件（dispatch、exit、CWD 恢复失败），绝不污染 `stdout`，且在流不可用或 `OSError` 时绝不抛错；未设置 `HARNESS_DEBUG` 时完全静默。
+
 ## 依赖与 token 使用
 
 Harness 依赖 Superpowers worker Skills，尤其 brainstorming、writing-plans、TDD、review、verification。Harness 控制交付闭环，不复制这些能力。
@@ -650,9 +652,10 @@ Harness 依赖 Superpowers worker Skills，尤其 brainstorming、writing-plans�
 - [完整生命周期示例](docs/worked-example.md)
 - [历史 v0.1 实施手册](docs/engineering-harness-v0.1.md)
 
-只运行明确列出的影响相关测试。package metadata 区域示例：
+只运行明确列出的影响相关测试，并运行全仓静态检查（`python -m ruff check src tests`，同样由 macOS GitHub Actions 工作流 `.github/workflows/ci.yml` 强制门禁）。package metadata 区域示例：
 
 ```bash
+python -m ruff check src tests
 python -m pytest tests/test_version_consistency.py tests/test_readme_docs.py -q
 ```
 
