@@ -618,3 +618,31 @@ def test_living_docs_cover_debug_channel_hardened_agy_ci_and_layered_architectur
     ):
         assert term in architecture, ("docs/architecture.md", term)
 
+
+def test_living_docs_cover_flat_retention_and_two_phase_retention_prune():
+    for name in ("README.md", "README.zh-CN.md"):
+        text = (REPO / name).read_text(encoding="utf-8")
+        for term in (
+            "harness retention prune",
+            "--apply --plan-id",
+            "retention-prune-plan/v1:",
+            "--keep",
+            "RETENTION_ADVISORY",
+        ):
+            assert term in text, (name, term)
+
+    changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
+    v032_section = changelog.split("## 0.3.2", 1)[1].split("## 0.3.1", 1)[0]
+    for term in (
+        "retention_prune.py",
+        "harness retention prune",
+        "RETENTION_ADVISORY",
+        "ENAMETOOLONG",
+    ):
+        assert term in v032_section, ("CHANGELOG.md", term)
+
+    architecture = (REPO / "docs/architecture.md").read_text(encoding="utf-8")
+    for term in ("retention_prune.py", "task_replacement.py", "harness retention prune"):
+        assert term in architecture, ("docs/architecture.md", term)
+
+

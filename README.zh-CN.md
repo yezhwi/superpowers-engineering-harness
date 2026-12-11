@@ -35,13 +35,20 @@ Linux、Windows 及其他系统的发布后端在打开发布目录或创建 cap
   在读取 canonical 事实前拒绝，不自动修复。
 - `.harness/.publication-retained/`：被移走对象、capability probe、journal frame 和终态恢复数据。
   仅有终态保留数据不代表 pending。未绑定的旧布局下，task new/recover 将真实旧 Harness 目录保留在其中的
-  `task-replacement-*/previous`，保留原 inode 与已打开 FD 的后续写入，不在准备新任务时复制旧保留树。
+  `task-replacement-*/previous`，保留原 inode 与已打开 FD 的后续写入，不在准备新任务时复制旧保留树，并
+  通过 `dir_fd` + `move_noreplace` 将嵌套的 `task-replacement-*` 槽位平铺提升至顶层（恒定深度 1），
+  避免连续替换触发 `ENAMETOOLONG`。当顶层槽位达到阈值（`>= 10` 个任务替换槽位或 `>= 50` 条目）时，
+  向 `stderr` 输出非阻断 `RETENTION_ADVISORY` 提示。
   任务替换报错后，先核对当前任务再决定重试：旧目录可能位于同级 `..harness.backup` 或保留 slot。
   不自动重试或删除；此处仅保证对象寿命，不认证任务目录原子性或硬件断电行为。
 - 存储包含实际元数据字节，不是证据缓存或执行授权。新私有目录请求 `0700`、新文件 `0600`；
   被移走对象保留原 inode/mode，不自动加固已有存储。应按敏感数据管理。
-  数据无限期增长，可能导致 `ENOSPC`；不提供 retained/runtime 的破坏性 GC 或按年龄清理。
-  清理需单独设计并明确授权，删除恢复数据不是受支持的修复方式。
+  不清理时数据将持续增长并可能导致 `ENOSPC`；不提供自动的 retained/runtime 后台 GC 或按年龄清理，
+  且在 `.transactions/` 非空时删除恢复数据不是受支持的修复方式。在未绑定旧布局且 `.transactions/` 为空时，
+  可通过显式两阶段命令手动回收：先运行只读 `harness retention prune [--keep N]`（默认 `--keep 3` 保留最新 3 个替换槽位）
+  获取计划摘要，再执行 `harness retention prune --apply --plan-id retention-prune-plan/v1:<digest> [--keep N]`，
+  基于 `dir_fd` + `O_NOFOLLOW` 仅清理白名单内的超额旧替换槽位、`stage-*` 与经校验的终态 `COMMITTED`/`ABORTED` 事务帧，
+  其余未知对象、非终态帧、符号链接及已绑定 `.harness-store` 均严格受保护。
 
 ## 可选稳定存储（开发候选）
 

@@ -41,16 +41,26 @@ task-directory replacement or arbitrary external readers/writers.
   frames and terminal recovery data. Terminal retention alone is not pending work.
   In unbound legacy layout, task new/recover keeps the actual previous Harness tree at
   `task-replacement-*/previous` beneath this directory, preserving original inodes
-  and held-FD writes rather than cloning old retention into each prepared task.
+  and held-FD writes rather than cloning old retention into each prepared task, and
+  hoists nested `task-replacement-*` slots flat to depth 1 via `dir_fd` + `move_noreplace`
+  so repeated replacements never trigger `ENAMETOOLONG`. When top-level retained slots
+  reach threshold (`>= 10` task-replacement slots or `>= 50` entries), a non-blocking
+  `RETENTION_ADVISORY` is printed to `stderr`.
   On turnover error, inspect the current task before retry: the old tree may remain
   in sibling `..harness.backup` or its retained slot. No automatic retry or deletion;
   this is object-lifetime preservation, not task-directory atomicity or power-loss certification.
 - Storage contains actual metadata bytes, not evidence-cache or execution authority.
   New private directories request `0700`, new files `0600`; displaced objects keep
   their inode/mode. Existing storage is not retroactively hardened. Treat it as
-  sensitive. Retention grows indefinitely and can cause `ENOSPC`; no destructive
-  retained/runtime GC or age-based cleanup exists. Cleanup needs separate design and explicit authority;
-  deleting recovery data is not a supported repair.
+  sensitive. Without cleanup, retention grows indefinitely and can cause `ENOSPC`;
+  no automatic retained/runtime GC or age-based cleanup exists, and deleting recovery
+  data during active `.transactions/` is not a supported repair. On unbound legacy
+  layouts with empty `.transactions/`, manual two-phase cleanup is available via
+  read-only `harness retention prune [--keep N]` (default `--keep 3` newest replacement
+  slots) followed by explicit `harness retention prune --apply --plan-id retention-prune-plan/v1:<digest> [--keep N]`,
+  which removes only allowlisted older replacement slots, `stage-*` dirs, and verified
+  terminal `COMMITTED`/`ABORTED` frames via `dir_fd` + `O_NOFOLLOW` while protecting
+  unknown, non-terminal, symlink, and bound `.harness-store` data.
 
 ## Opt-in stable storage (development candidate)
 

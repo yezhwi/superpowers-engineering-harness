@@ -161,6 +161,8 @@ Layer 1 (POSIX / Darwin storage & publication primitives)
   ├── publication_core.py    shared dir_fd, O_NOFOLLOW, fsync, and atomic-write primitives
   ├── source_access.py       bounded no-follow regular-file snapshot reads
   ├── transaction.py         multi-artifact staging, publication, and recovery protocol
+  ├── task_replacement.py    atomic legacy task replacement with flat depth-1 retention hoisting
+  ├── retention_prune.py     two-phase plan-bound `harness retention prune` cleanup (dir_fd + O_NOFOLLOW)
   └── storage/               journal (DirectoryOperation.load_state), archive, migration (require_migration_plan), turnover
 
 Layer 2 (deterministic domain engines & isolated Context closure)
