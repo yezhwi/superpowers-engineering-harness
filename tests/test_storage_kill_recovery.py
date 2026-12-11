@@ -5,7 +5,6 @@ import subprocess
 import sys
 
 import pytest
-
 from storage_factory import ROOT, cli, fixture_store, identity, repository
 from storage_journal_factory import OP, activation_plan, turnover_plan
 
@@ -20,7 +19,7 @@ from storage_journal_factory import authority
 from pathlib import Path
 value, boundary = json.loads(sys.argv[1]), sys.argv[2]
 root = Path.cwd()/'.harness'
-write, mkdir, move, sync = journal._write_new, os.mkdir, fs.move_noreplace, fs.sync_directory
+write, mkdir, move, sync = journal.write_exclusive_json, os.mkdir, fs.move_noreplace, fs.sync_directory
 moved = False
 
 def die():
@@ -74,7 +73,7 @@ def sync_then_kill(fd):
     if boundary == 'sync' and moved:
         die()
 
-journal._write_new, os.mkdir = write_then_kill, mkdir_then_kill
+journal.write_exclusive_json, os.mkdir = write_then_kill, mkdir_then_kill
 fs.move_noreplace, fs.sync_directory = move_then_kill, sync_then_kill
 with telemetry_lock(root):
     if value['operation'] == 'ACTIVATE':

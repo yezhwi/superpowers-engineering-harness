@@ -1,8 +1,8 @@
 from pathlib import Path
 
 import yaml
-
 from fixtures.harness import make_complete_harness, make_harness
+
 from harness.diagnosability import load_contract
 
 

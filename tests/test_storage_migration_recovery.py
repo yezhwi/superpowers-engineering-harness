@@ -6,11 +6,9 @@ import sys
 
 import pytest
 import yaml
-from test_context_builder import harness  # noqa: F401
+from storage_factory import ROOT, cli, identity
 from test_storage_activation import qualified_grant
 from test_storage_migration import activate
-
-from storage_factory import ROOT, cli, identity
 
 _SCRIPT = r'''
 import json,os,sys
@@ -19,7 +17,7 @@ from harness.storage import apply_operation
 from harness.storage import journal
 from harness import publication_fs as fs
 plan,decision,maintenance,boundary=json.loads(sys.argv[1]),sys.argv[2],json.loads(sys.argv[3]),sys.argv[4]
-write,move,sync=journal._write_new,fs.move_noreplace,fs.sync_directory
+write,move,sync=journal.write_exclusive_json,fs.move_noreplace,fs.sync_directory
 moved=False
 def die(): os._exit(87)
 def after_write(fd,name,document):
@@ -43,7 +41,7 @@ def after_move(srcfd,src,dstfd,dst):
 def after_sync(fd):
     sync(fd)
     if boundary=='sync' and moved: die()
-journal._write_new=after_write
+journal.write_exclusive_json=after_write
 fs.move_noreplace,fs.sync_directory=after_move,after_sync
 apply_operation(Path.cwd(),plan,decision,maintenance)
 raise SystemExit('boundary was not reached')
@@ -61,7 +59,12 @@ def kill_apply(harness, plan, decision_id, maintenance, boundary):
 @pytest.mark.parametrize('boundary', ['prepare', 'intent', 'pointer', 'sync', 'binding',
                                       'commit-intent', 'committed', 'retired'])
 def test_activation_recovery_restores_previous_gate_or_finishes_commit(harness, boundary):
-    from harness.storage import StorageRequest, inspect_layout, plan_operation, recover_operation
+    from harness.storage import (
+        StorageRequest,
+        inspect_layout,
+        plan_operation,
+        recover_operation,
+    )
 
     gate_before = (harness / 'gate.yaml').read_bytes()
     root_before, gate_id = identity(harness), identity(harness / 'gate.yaml')
@@ -84,7 +87,12 @@ def test_activation_recovery_restores_previous_gate_or_finishes_commit(harness, 
 
 
 def test_read_only_inspection_reports_bootstrap_before_store_creation(harness):
-    from harness.storage import StorageRequest, inspect_layout, plan_operation, recover_operation
+    from harness.storage import (
+        StorageRequest,
+        inspect_layout,
+        plan_operation,
+        recover_operation,
+    )
 
     plan = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision_id, maintenance = qualified_grant(harness, plan)
@@ -97,7 +105,12 @@ def test_read_only_inspection_reports_bootstrap_before_store_creation(harness):
 
 
 def test_preack_layout_file_is_never_adopted_even_inside_owned_prepare(harness):
-    from harness.storage import StorageError, StorageRequest, plan_operation, recover_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        plan_operation,
+        recover_operation,
+    )
 
     plan = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision_id, maintenance = qualified_grant(harness, plan)

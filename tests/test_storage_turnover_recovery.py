@@ -6,9 +6,8 @@ import sys
 
 import pytest
 import yaml
-from test_context_builder import harness  # noqa: F401
-from test_storage_migration import activate
 from storage_factory import ROOT, cli, identity
+from test_storage_migration import activate
 
 _SCRIPT = r'''
 import os,sys,yaml
@@ -20,7 +19,7 @@ from harness.task_replacement import trusted_architecture_mode
 boundary=sys.argv[1]
 root=Path.cwd()/'.harness'
 task=yaml.safe_load((root/'current-task.yaml').read_bytes())
-write,move=journal._write_new,fs.move_noreplace
+write,move=journal.write_exclusive_json,fs.move_noreplace
 plan=None
 def die(): os._exit(87)
 def after_write(fd,name,document):
@@ -42,7 +41,7 @@ def after_move(srcfd,src,dstfd,dst):
     if boundary=='new-root' and src=='candidate' and dst=='.harness': die()
     if boundary=='index' and src=='index-candidate.yaml' and dst=='index.yaml': die()
     if boundary=='retired' and dst=='descriptor.json': die()
-journal._write_new=after_write
+journal.write_exclusive_json=after_write
 fs.move_noreplace=after_move
 replace_bound_task(root,task,'TASK-029','','RECOVER',workspace.git_head(root.parent),trusted_architecture_mode(root,task),'kill fixture')
 raise SystemExit('boundary was not reached')
@@ -55,7 +54,10 @@ def test_owner_rejects_aborted_reserved_id_and_zero_alias_before_any_writes(harn
     from harness.storage import admit_storage, recover_operation
     from harness.storage.turnover import replace_bound_task
     from harness.task_identity import TaskIdentityError, require_available
-    from harness.task_replacement import publish_bound_replacement, trusted_architecture_mode
+    from harness.task_replacement import (
+        publish_bound_replacement,
+        trusted_architecture_mode,
+    )
 
     activate(harness)
     task_path = harness / 'current-task.yaml'

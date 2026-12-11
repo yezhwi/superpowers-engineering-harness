@@ -6,7 +6,6 @@ from pathlib import Path
 
 import yaml
 
-
 REPO = Path(__file__).resolve().parent.parent
 
 

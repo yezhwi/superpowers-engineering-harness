@@ -1,11 +1,11 @@
 """TASK-008: archive completed task and create a new one."""
 
 import builtins
-import json
 import hashlib
-import os
+import json
 import shutil
-import subprocess, sys
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -269,7 +269,7 @@ def test_task_prune_accepts_archive_emitted_by_task_new(tmp_path):
     completed_id = yaml.safe_load((h / "current-task.yaml").read_text())["task"]["id"]
     created = cli(tmp_path, "task", "new", "TASK-999")
     assert created.returncode == 0, created.stderr
-    produced = next((h / "history").glob(f"{completed_id}-*"))
+    assert next((h / "history").glob(f"{completed_id}-*")).is_dir()
     for n in range(10):
         _archive(h, f"TASK-{100 + n}", f"2026-11-{n + 1:02d}T00:00:00Z", f"producer-peer-{n}")
 
@@ -378,7 +378,8 @@ def test_task_prune_refuses_replacement_archive_root_before_final_rmdir(tmp_path
 def test_task_prune_fails_closed_for_canonical_reference_symlink(tmp_path):
     h = setup(tmp_path)
     _set_current_identity(h)
-    groups = [_archive(h, f"TASK-{n:03d}", f"2026-10-{n + 1:02d}T00:00:00+00:00", f"v{n}") for n in range(11)]
+    for n in range(11):
+        _archive(h, f"TASK-{n:03d}", f"2026-10-{n + 1:02d}T00:00:00+00:00", f"v{n}")
     (h / "requirements.yaml").unlink()
     (h / "requirements.yaml").symlink_to("invariants.yaml")
 

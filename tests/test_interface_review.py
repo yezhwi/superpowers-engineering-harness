@@ -1,8 +1,8 @@
 import pytest
 import yaml
+from test_cli_decision import cli, setup
 
 from harness.quality_gate import validate_schema
-from test_cli_decision import cli, setup
 
 
 def test_interface_review_proposal_publishes_interface_finding(tmp_path):

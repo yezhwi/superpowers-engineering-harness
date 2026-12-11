@@ -3,8 +3,8 @@ import json
 import os
 import subprocess
 import sys
+
 import yaml
-from test_context_builder import harness  # noqa: F401
 from storage_factory import ROOT, cli, identity, repository
 
 
@@ -20,9 +20,10 @@ def apply_cli(root, plan):
 
 
 def test_joint_cli_lifecycle_keeps_original_reference_through_turnover_and_kill(harness):
-    from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
-    from harness.context.integrity import build_context, validate_context
     from test_storage_turnover_recovery import _SCRIPT
+
+    from harness.context.integrity import build_context, validate_context
+    from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
 
     repo = harness.parent
     assert json.loads(cli(repo, 'storage', 'inspect', '--json').stdout)['mode'] == 'legacy'

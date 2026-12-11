@@ -8,9 +8,9 @@ Deterministic core of the convergence skill (doc section 24):
 - Gate bypass: no state except CONVERGED reaches DONE.
 """
 
-from importlib import resources
 import subprocess
 import sys
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -18,8 +18,11 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from state_machine import legal_targets, require_legal  # noqa: E402
-from state_machine import InvalidTransition, is_legal  # noqa: E402
+from state_machine import (  # noqa: E402  # noqa: E402
+    is_legal,
+    legal_targets,
+    require_legal,
+)
 
 REPO = Path(__file__).resolve().parent.parent
 

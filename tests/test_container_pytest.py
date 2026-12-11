@@ -7,8 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from harness.collect_evidence import _TrustedLocalCommand, _collect
-from harness.container_pytest import Attempt, ContainerRefusal, admit, classify, interpret, parse_maps
+from harness.collect_evidence import _collect, _TrustedLocalCommand
+from harness.container_pytest import (
+    Attempt,
+    ContainerRefusal,
+    admit,
+    classify,
+    interpret,
+    parse_maps,
+)
 from harness.execution_capture import supported_command
 from harness.execution_proof import valid
 

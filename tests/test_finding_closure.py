@@ -62,7 +62,11 @@ def test_native_split_related_receipts_close_without_synthetic_execution(batch_r
 
 def test_workspace_symlink_alias_accepts_batch_and_preserves_duplicate_and_nofollow_rules(batch_repo):
     from harness.evidence_validator import EvidenceValidationError
-    from harness.finding_closure import prepare_closure_proof, publish_batch_closure, validate_persisted_batch_closure
+    from harness.finding_closure import (
+        prepare_closure_proof,
+        publish_batch_closure,
+        validate_persisted_batch_closure,
+    )
     from harness.transaction_recovery import publication_admission
     from harness.workspace import snapshot
     root, finding, refs, impact = batch_repo
@@ -143,6 +147,7 @@ def test_alias_snapshot_rejects_same_byte_inode_swap_during_canonical_check(batc
 
 def test_alias_publication_rejects_workspace_retarget_before_stage(batch_repo, monkeypatch):
     import shutil
+
     from harness import finding_closure as closure
     from harness.evidence_validator import EvidenceValidationError
     from harness.transaction_recovery import publication_admission
@@ -180,8 +185,9 @@ def test_cli_single_evidence_cannot_hide_malformed_batch_metadata(batch_repo):
 
 def test_batch_schema_rejects_mixed_formats_and_old_schema_rejects_new_batch(batch_repo):
     from jsonschema import ValidationError, validate
-    from harness.schema_resources import read_schema
     from test_finding_transition import REPO
+
+    from harness.schema_resources import read_schema
     root, finding, refs, impact = batch_repo
     result = cli(root.parent, 'finding', 'transition', 'FND-001', 'VERIFIED', '--evidence', refs['a'], '--evidence', refs['b'])
     assert result.returncode == 0, result.stderr

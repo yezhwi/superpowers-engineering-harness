@@ -1,9 +1,10 @@
 """Reclamation preview is not a destructive command or an ownership inference."""
 import json
+
 import pytest
 import yaml
-from storage_factory import cli, fixture_store, identity, repository
 from storage_experiment_factory import experiment
+from storage_factory import cli, fixture_store, identity, repository
 
 
 def test_manifest_runtime_classification_is_read_only_and_never_delete_permission(tmp_path):
@@ -90,8 +91,9 @@ def test_unmanifested_experiment_directory_is_unknown_not_runtime(tmp_path):
 
 def test_empty_lsof_output_never_qualifies_cleanup(tmp_path, monkeypatch):
     import subprocess
+
     from harness.storage import admit_storage
-    from harness.storage.experiments import classify_candidates, _DEFAULT_LIMITS
+    from harness.storage.experiments import _DEFAULT_LIMITS, classify_candidates
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -208,9 +210,10 @@ def test_special_and_linked_nodes_are_unknown_and_never_opened(tmp_path, unsafe)
 
 @pytest.mark.parametrize('cap', [None, 'max_depth', 'max_nodes'])
 def test_fifty_five_level_tree_is_bounded_and_hash_qualified(tmp_path, cap):
-    from harness.storage import admit_storage
-    from harness.storage.experiments import classify_candidates, _DEFAULT_LIMITS
     from storage_experiment_factory import directory_experiment
+
+    from harness.storage import admit_storage
+    from harness.storage.experiments import _DEFAULT_LIMITS, classify_candidates
     repo = repository(tmp_path)
     fixture_store(repo)
     manifest, _, _ = directory_experiment(repo)
@@ -228,8 +231,8 @@ def test_fifty_five_level_tree_is_bounded_and_hash_qualified(tmp_path, cap):
 def test_device_change_is_unknown_without_opening_object(tmp_path, monkeypatch):
     import os
     from types import SimpleNamespace
-    from harness.storage import admit_storage
-    from harness.storage import experiments
+
+    from harness.storage import admit_storage, experiments
     repo = repository(tmp_path)
     fixture_store(repo)
     manifest, _, _ = experiment(repo)
@@ -249,7 +252,7 @@ def test_device_change_is_unknown_without_opening_object(tmp_path, monkeypatch):
 @pytest.mark.parametrize('limits', [{}, {'max_nodes': True}, {'max_bytes': 0}, {'max_manifests': 129}])
 def test_invalid_scan_limits_refuse_before_classification(tmp_path, limits):
     from harness.storage import StorageError, admit_storage
-    from harness.storage.experiments import classify_candidates, _DEFAULT_LIMITS
+    from harness.storage.experiments import _DEFAULT_LIMITS, classify_candidates
     repo = repository(tmp_path)
     fixture_store(repo)
     value = {} if not limits else {**_DEFAULT_LIMITS, **limits}
@@ -259,7 +262,7 @@ def test_invalid_scan_limits_refuse_before_classification(tmp_path, limits):
 
 def test_byte_budget_reports_incomplete_not_empty_success(tmp_path):
     from harness.storage import admit_storage
-    from harness.storage.experiments import classify_candidates, _DEFAULT_LIMITS
+    from harness.storage.experiments import _DEFAULT_LIMITS, classify_candidates
     repo = repository(tmp_path)
     fixture_store(repo)
     manifest, _, _ = experiment(repo)
@@ -272,7 +275,7 @@ def test_byte_budget_reports_incomplete_not_empty_success(tmp_path):
 
 def test_nested_declarations_are_not_counted_twice(tmp_path):
     from harness.storage import admit_storage
-    from harness.storage.experiments import classify_candidates, _DEFAULT_LIMITS
+    from harness.storage.experiments import _DEFAULT_LIMITS, classify_candidates
     repo = repository(tmp_path)
     fixture_store(repo)
     manifest, obj, _ = experiment(repo)

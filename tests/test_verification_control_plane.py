@@ -1,7 +1,9 @@
 """TASK-007: task identity and verification attachment control plane."""
 
-import subprocess, sys
+import subprocess
+import sys
 from pathlib import Path
+
 import yaml
 from evidence_factory import write_evidence
 
@@ -31,7 +33,7 @@ def test_task_migrate_id_validates_schema(p=None):
 
 
 def test_task_migrate_id_rejects_slug(tmp_path):
-    h = setup(tmp_path)
+    setup(tmp_path)
     r = cli(tmp_path, "task", "migrate-id", "datasearch-generation-phase-commit")
     assert r.returncode == 2
 

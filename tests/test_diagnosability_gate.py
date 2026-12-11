@@ -100,7 +100,7 @@ critical_events: [created]
 
 def test_gate_blocks_review_when_current_owned_scope_changes(tmp_path):
     import json
-    import yaml
+
 
     harness = tmp_path / ".harness"
     (harness / "evidence").mkdir(parents=True)

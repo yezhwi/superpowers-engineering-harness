@@ -2,7 +2,6 @@
 import json
 
 import pytest
-from test_context_builder import harness  # noqa: F401
 from storage_factory import cli, identity, repository
 
 
@@ -16,8 +15,9 @@ def fixture_inputs(root, plan, maintenance):
 
 
 def test_cli_apply_requires_exact_fixture_grant_and_preserves_terminal_idempotence(harness):
-    from harness.storage import StorageRequest, plan_operation
     from test_storage_activation import qualified_grant
+
+    from harness.storage import StorageRequest, plan_operation
 
     plan = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision, maintenance = qualified_grant(harness, plan)
@@ -36,10 +36,16 @@ def test_cli_apply_requires_exact_fixture_grant_and_preserves_terminal_idempoten
 
 
 def test_cli_partial_apply_reports_exact_coordinator_phase_without_auto_recovery(harness, monkeypatch, capsys):
-    from harness.cli import main
-    from harness.storage import StorageError, StorageRequest, plan_operation, recover_operation
-    from harness.storage.journal import DirectoryOperation
     from test_storage_activation import qualified_grant
+
+    from harness.cli import main
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        plan_operation,
+        recover_operation,
+    )
+    from harness.storage.journal import DirectoryOperation
     plan = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision, maintenance = qualified_grant(harness, plan)
     paths = fixture_inputs(harness, plan, maintenance)
@@ -66,9 +72,11 @@ def test_cli_partial_apply_reports_exact_coordinator_phase_without_auto_recovery
 
 def test_cli_committed_apply_output_failure_reports_commit_without_rollback(harness, monkeypatch, capsys):
     import sys
+
+    from test_storage_activation import qualified_grant
+
     from harness.cli import main
     from harness.storage import StorageRequest, inspect_layout, plan_operation
-    from test_storage_activation import qualified_grant
 
     plan = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision, maintenance = qualified_grant(harness, plan)
@@ -135,9 +143,9 @@ def test_cli_malformed_input_is_bounded_safe_refusal(harness, payload):
 
 
 def test_cli_m2_request_file_previews_and_applies_only_explicit_selected_object(harness):
-    from test_storage_migration import activate
     from test_storage_legacy_references import request
     from test_storage_lifecycle_integration import apply_cli
+    from test_storage_migration import activate
 
     activate(harness)
     old = harness / '.publication-retained/selected'

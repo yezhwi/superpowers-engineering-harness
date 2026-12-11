@@ -1,7 +1,6 @@
 """Cross-layer diagnosability control-plane scenarios."""
 
 import yaml
-
 from test_cli_diagnosability import make_repo, review_source, run_cli
 
 

@@ -7,7 +7,6 @@ import yaml
 
 from harness.risk import RiskClassificationError, classify, validate_escalation
 
-
 SAFE = {
     "scope": "low",
     "contract": "none",
@@ -287,8 +286,9 @@ def test_fast_profile_uses_lightweight_state_path(tmp_path):
 
 
 def test_fast_frozen_alignment_drift_is_still_detected(tmp_path):
-    from harness import quality_gate
     from test_test_plan_transition import write_alignment
+
+    from harness import quality_gate
 
     harness = tmp_path / ".harness"
     harness.mkdir()

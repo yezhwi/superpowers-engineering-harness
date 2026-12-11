@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-
 REPO = Path(__file__).resolve().parent.parent
 SAFE = {
     "scope": "low",
@@ -688,8 +687,6 @@ def q3_implementing_repo(tmp_path: Path, *, terminal: bool) -> Path:
     task = yaml.safe_load(task_path.read_text())
     task["state"] = "IMPLEMENTING"
     task_path.write_text(yaml.safe_dump(task, sort_keys=False))
-    impact_path = repo / ".harness/impact.yaml"
-    impact = yaml.safe_load(impact_path.read_text())
     from test_test_scope import initialize_test_origin
 
     initialize_test_origin(repo / '.harness', ['tests/test_test_plan_transition.py'])
@@ -869,7 +866,11 @@ def test_standard_entry_live_contract_change_halts(tmp_path):
     write_minimal_decision(repo)
     write_documents(repo, valid=True)
     write_alignment(repo, frozen=True)
-    from harness.alignment import ArchitectureFreezeFacts, contract_hash, validate_sealed_freeze
+    from harness.alignment import (
+        ArchitectureFreezeFacts,
+        contract_hash,
+        validate_sealed_freeze,
+    )
 
     harness = repo / ".harness"
     document = yaml.safe_load((harness / "alignment.yaml").read_text())

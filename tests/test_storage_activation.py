@@ -2,7 +2,6 @@
 from copy import deepcopy
 
 import pytest
-from test_context_builder import harness  # noqa: F401 -- shared pytest fixture
 from storage_factory import repository
 
 
@@ -103,8 +102,13 @@ def test_plan_digest_cannot_be_reused_after_mutating_candidate_scope(harness):
 
 
 def test_owned_store_changes_do_not_stale_product_or_enter_architecture(tmp_path):
-    from harness.workspace import architecture_changes, architecture_path_index, snapshot
     from storage_factory import fixture_store
+
+    from harness.workspace import (
+        architecture_changes,
+        architecture_path_index,
+        snapshot,
+    )
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -130,7 +134,12 @@ def test_unowned_same_name_is_rejected_not_hidden_from_product(tmp_path):
 
 
 def test_activation_requires_exact_selected_user_authority(tmp_path):
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
 
     repo = repository(tmp_path)
     plan = plan_operation(repo, StorageRequest(kind="ACTIVATE"))

@@ -1,9 +1,10 @@
 """M3: harness init CLI (guide sections 6, 14-16, 27)."""
 
 import subprocess
-import yaml
 import sys
 from pathlib import Path
+
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))

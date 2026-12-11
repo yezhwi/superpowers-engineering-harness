@@ -185,7 +185,6 @@ def test_capture_ignores_unreferenced_decision_body_edit_until_reindex(harness):
 
 
 def test_context_rejects_index_identity_mismatch(harness):
-    from harness import decision
     from harness.context.model import ContextBuildError
 
     add_core_records(harness)
@@ -247,13 +246,14 @@ def test_broken_cross_task_decision_ref_fails_closed(harness):
 
 
 def test_context_integrity_unproven_rejects_compact_without_expansion(harness):
+    from test_context_cli import run_cli
+
     from harness.context.escalation import (
         AUTOMATIC_TRIGGERS,
         FAIL_CLOSED_TRIGGERS,
         REPORTED_TRIGGERS,
     )
     from harness.context.model import ContextBuildError
-    from test_context_cli import run_cli
 
     assert FAIL_CLOSED_TRIGGERS == ("CONTEXT_INTEGRITY_UNPROVEN",)
     assert "CONTEXT_INTEGRITY_UNPROVEN" not in AUTOMATIC_TRIGGERS + REPORTED_TRIGGERS

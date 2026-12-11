@@ -1,8 +1,8 @@
 """P2 benchmark corpus contract tests."""
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from harness.benchmark import validate_corpus
 

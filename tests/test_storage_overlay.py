@@ -4,7 +4,6 @@ import hashlib
 import json
 
 import pytest
-
 from storage_archive_factory import encoded, install_archive
 from storage_factory import fixture_store, identity, repository
 from storage_journal_factory import OP, action, authority, plan
@@ -86,9 +85,10 @@ def test_invalid_overlay_never_publishes_new_alias(tmp_path, damage):
 
 @pytest.mark.parametrize('boundary', ['prepare', 'intent', 'ack', 'overlay-ack', 'index-pointer', 'sync', 'commit-intent', 'committed', 'retired'])
 def test_overlay_kill_preserves_ids_and_exposes_only_committed_aliases(tmp_path, boundary):
+    from test_storage_kill_recovery import killed
+
     from harness.storage import StorageError, admit_storage, recover_operation
     from harness.task_identity import TaskIdentityError, require_available
-    from test_storage_kill_recovery import killed
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -110,8 +110,9 @@ def test_overlay_kill_preserves_ids_and_exposes_only_committed_aliases(tmp_path,
 
 
 def test_unacknowledged_reservation_creation_is_not_adopted_by_matching_bytes(tmp_path):
-    from harness.storage import StorageError, recover_operation
     from test_storage_kill_recovery import killed
+
+    from harness.storage import StorageError, recover_operation
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -127,8 +128,7 @@ def test_unacknowledged_reservation_creation_is_not_adopted_by_matching_bytes(tm
 
 
 def test_exact_source_snapshot_reuse_requires_original_committed_receipt(tmp_path):
-    from harness.storage import admit_storage
-    from harness.storage import archive
+    from harness.storage import admit_storage, archive
     from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
@@ -170,21 +170,24 @@ def test_malformed_descriptor_blueprint_returns_safe_typed_refusal(tmp_path):
     entry['content'] = base64.b64encode(encoded(body)).decode()
     value.pop('plan_digest')
     value['plan_digest'] = hashlib.sha256(encoded(value)).hexdigest()
-    caught = None
     with admit_storage(repo / '.harness') as session:
-        try:
+        with pytest.raises(StorageError) as excinfo:
             operation = prepare_turnover(session, {'plan': value, 'authority': authority(value)})
             for action_item in value['actions']:
                 operation.advance(action_item)
-        except Exception as error:
-            caught = error
+    caught = excinfo.value
     assert isinstance(caught, StorageError), type(caught).__name__
     assert str(caught) == 'STORE_IDENTITY_CHANGED'
 
 
 @pytest.mark.parametrize('outcome', ['commit', 'abort'])
 def test_overlay_visibility_and_permanent_candidate_id_reservation(tmp_path, outcome):
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
     from harness.storage.journal import prepare_turnover
     from harness.task_identity import TaskIdentityError, require_available
 

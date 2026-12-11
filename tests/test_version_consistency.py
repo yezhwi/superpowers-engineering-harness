@@ -1223,3 +1223,66 @@ def test_controlplane_cmd_evidence_harness_root_and_collaborator_monkeypatch_par
                             f"{mod_path.name}:{node.lineno}:{top.name}:{node.id}"
                         )
     assert static_leaks == [], f"static controlplane collaborator loads: {static_leaks}"
+
+
+def test_shared_conftest_fixture_and_src_tests_ruff_ci_enforcement():
+    import _pytest.fixtures
+    import conftest
+    import test_context_builder
+    import yaml
+
+    conftest_path = REPO / "tests" / "conftest.py"
+    assert conftest_path.is_file(), "tests/conftest.py must host shared harness fixture"
+    assert Path(conftest.__file__).resolve() == conftest_path.resolve()
+    assert test_context_builder.harness is conftest.harness
+    assert _pytest.fixtures.getfixturemarker(conftest.harness) is not None
+
+    ci_doc = yaml.safe_load(
+        (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    steps = ci_doc["jobs"]["verify"]["steps"]
+    ruff_steps = [
+        step
+        for step in steps
+        if isinstance(step, dict)
+        and isinstance(step.get("run"), str)
+        and "ruff check" in step["run"]
+    ]
+    assert len(ruff_steps) == 1
+    ruff_step = ruff_steps[0]
+    assert ruff_step.get("continue-on-error") is not True
+    assert "if" not in ruff_step
+    assert ruff_step["run"].strip() == "python -m ruff check src tests"
+
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    ruff_cfg = pyproject["tool"]["ruff"]
+    lint_cfg = ruff_cfg["lint"]
+    for forbidden_key in ("exclude", "extend-exclude", "force-exclude"):
+        assert not ruff_cfg.get(forbidden_key), f"unexpected ruff {forbidden_key}"
+    for forbidden_key in ("ignore", "per-file-ignores", "extend-per-file-ignores"):
+        assert not lint_cfg.get(forbidden_key), f"unexpected ruff lint {forbidden_key}"
+
+    for argv in (
+        [sys.executable, "-m", "ruff", "check", "src", "tests"],
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--isolated",
+            "--target-version",
+            "py311",
+            "--select",
+            "BLE001,E9,F,I,W",
+            "src",
+            "tests",
+        ],
+    ):
+        result = subprocess.run(
+            argv,
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr

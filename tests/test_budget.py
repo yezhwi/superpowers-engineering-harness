@@ -9,8 +9,8 @@ from harness.budget import (
     budget_action,
     check_budget,
     is_retry,
-    record_failure,
     record_budget,
+    record_failure,
 )
 
 

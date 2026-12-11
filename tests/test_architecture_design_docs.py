@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 REPO = Path(__file__).resolve().parents[1]
 OLD = REPO / "docs/Superpowers-Engineering-Harness-v0.2.10-Architecture-Awareness-Spec.md"
 DESIGN = (

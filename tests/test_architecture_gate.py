@@ -8,8 +8,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harness.blockers import RECOVERY_POLICY, GateBlocker, is_user_authority_blocker, select_recovery
-
+from harness.blockers import (
+    RECOVERY_POLICY,
+    GateBlocker,
+    is_user_authority_blocker,
+    select_recovery,
+)
 
 REPAIRABLE = {
     "ARCHITECTURE_REQUIRED",
@@ -44,7 +48,10 @@ def document(*, shared: bool = False) -> dict:
 
 
 def fixture(tmp_path: Path, *, declared=("app",), shared=False, seal_version=2):
-    from harness.architecture import architecture_fingerprint, load_architecture_document
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
 
     root = tmp_path / "repo"
     root.mkdir(parents=True)
@@ -189,7 +196,10 @@ def test_scope_invalid_evidence_invalid_unresolved_and_ambiguous_blockers(tmp_pa
     root, harness, task, gate = fixture(tmp_path / "ambiguous", shared=True)
     architecture = yaml.safe_load((harness / "architecture.yaml").read_text())
     architecture["ownership"].append({"id": "OWN-002", "pattern": "src/**", "kind": "production", "modules": ["app"]})
-    from harness.architecture import architecture_fingerprint, load_architecture_document
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
     model = load_architecture_document(architecture)
     (harness / "architecture.yaml").write_text(yaml.safe_dump(architecture))
     seal = yaml.safe_load((harness / "alignment-freeze.yaml").read_text())
@@ -208,7 +218,10 @@ def test_scope_invalid_evidence_invalid_unresolved_and_ambiguous_blockers(tmp_pa
 
 def test_gate_validates_evidence_for_every_module_in_frozen_model(tmp_path):
     from harness import architecture_gate
-    from harness.architecture import architecture_fingerprint, load_architecture_document
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
 
     _root, harness, task, gate = fixture(tmp_path)
     architecture = yaml.safe_load((harness / "architecture.yaml").read_text())
@@ -328,7 +341,10 @@ def test_preexisting_unowned_excluded_adopted_included_and_support_adds_no_modul
 
 def test_support_change_remains_attributable_without_declared_module(tmp_path):
     from harness import architecture_gate
-    from harness.architecture import architecture_fingerprint, load_architecture_document
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
 
     root, harness, task, gate = fixture(tmp_path, declared=())
     architecture = yaml.safe_load((harness / "architecture.yaml").read_text())
@@ -355,8 +371,9 @@ def test_support_change_remains_attributable_without_declared_module(tmp_path):
 def test_gate_merges_architecture_with_independent_requirement_blockers_once(
     tmp_path, monkeypatch
 ):
-    from harness import architecture_gate, quality_gate
     from test_quality_gate import SAFE_DIMENSIONS, make_harness
+
+    from harness import architecture_gate, quality_gate
 
     harness = make_harness(tmp_path)
     task_path = harness / "current-task.yaml"

@@ -1,9 +1,9 @@
 """Architecture benchmark corpus and experiment contracts."""
 
-from copy import deepcopy
-from pathlib import Path
 import subprocess
 import sys
+from copy import deepcopy
+from pathlib import Path
 
 import pytest
 import yaml

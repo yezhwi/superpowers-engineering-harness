@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 import yaml
+from test_cli_task_recovery import make_repo, run_cli, set_task_state
 
 from harness import controlplane, task_replacement
-from test_cli_task_recovery import make_repo, run_cli, set_task_state
 
 
 def identity(path):

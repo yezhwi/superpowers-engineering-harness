@@ -201,6 +201,7 @@ def test_adapter_accepts_only_fixed_architecture_queries(harness, command):
 
 def test_explicit_diff_safety_flags_are_not_duplicated(harness, monkeypatch):
     from subprocess import CompletedProcess
+
     from harness import git_query
 
     captured = []

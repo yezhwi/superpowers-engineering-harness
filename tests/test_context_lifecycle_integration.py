@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 import test_context_builder
 import yaml
-
 from test_context_builder import (
     enable_plan_reconciliation,
     enable_required_architecture,

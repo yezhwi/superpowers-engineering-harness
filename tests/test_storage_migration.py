@@ -1,10 +1,8 @@
 """Explicit fixture grants only; never apply to the harness repository."""
 import pytest
 import yaml
-from test_context_builder import harness  # noqa: F401
-from test_storage_activation import qualified_grant
-
 from storage_factory import identity
+from test_storage_activation import qualified_grant
 
 
 def activate(root):
@@ -36,7 +34,14 @@ def test_activation_installs_owned_binding_without_fabricating_current_archive(h
 
 
 def test_m1_moves_original_archive_preserving_inode_receipt_and_origin(harness):
-    from harness.storage import ReferenceOrigin, StorageRequest, admit_storage, apply_operation, plan_operation, resolve_archive
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageRequest,
+        admit_storage,
+        apply_operation,
+        plan_operation,
+        resolve_archive,
+    )
 
     archive = harness / 'history/TASK-007-original'
     archive.mkdir(parents=True)
@@ -81,7 +86,12 @@ def test_same_operation_apply_is_idempotent_after_commit(harness):
 
 
 def test_storage_grant_cannot_expand_into_unrelated_task_mutation(harness):
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
     from harness.storage.migration import _action, _digest
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
@@ -102,8 +112,9 @@ def test_m1_large_manifest_keeps_prepare_fd_usage_bounded(harness):
     import subprocess
     import sys
 
-    from harness.storage import StorageRequest, plan_operation
     from storage_factory import ROOT
+
+    from harness.storage import StorageRequest, plan_operation
 
     archive = harness / 'history/TASK-009-many'
     archive.mkdir(parents=True)
@@ -199,7 +210,14 @@ def test_native_io_failure_stays_typed_and_preserves_explicit_recovery(harness, 
     import errno
 
     from harness import publication_fs
-    from harness.storage import StorageError, StorageRequest, apply_operation, inspect_layout, plan_operation, recover_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        inspect_layout,
+        plan_operation,
+        recover_operation,
+    )
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision_id, maintenance = qualified_grant(harness, value)
@@ -210,13 +228,11 @@ def test_native_io_failure_stays_typed_and_preserves_explicit_recovery(harness, 
             raise OSError(errno.EIO, 'PRIVATE_NATIVE_DETAIL')
         return move(srcfd, src, dstfd, dst)
 
-    error = None
     with monkeypatch.context() as patch:
         patch.setattr(publication_fs, 'move_noreplace', fail_install)
-        try:
+        with pytest.raises(StorageError) as excinfo:
             apply_operation(harness.parent, value, decision_id, maintenance)
-        except Exception as caught:
-            error = caught
+    error = excinfo.value
     assert isinstance(error, StorageError), type(error).__name__
     assert str(error) == 'STORE_IDENTITY_CHANGED'
     assert recover_operation(harness.parent, value['operation_id'])['status'] == 'ABORTED'
@@ -225,7 +241,12 @@ def test_native_io_failure_stays_typed_and_preserves_explicit_recovery(harness, 
 
 def test_plan_cannot_be_applied_under_different_reader_schema_bytes(harness, monkeypatch):
     from harness import schema_resources
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision_id, maintenance = qualified_grant(harness, value)
@@ -252,11 +273,9 @@ def test_malformed_legacy_archive_document_is_typed_and_preserved(harness, docum
     path.write_text(document)
     activate(harness)
     before = identity(path), path.read_bytes()
-    error = None
-    try:
+    with pytest.raises(StorageError) as excinfo:
         plan_operation(harness.parent, StorageRequest(kind='M1'))
-    except Exception as caught:
-        error = caught
+    error = excinfo.value
     assert isinstance(error, StorageError), type(error).__name__
     assert str(error) == 'STORE_UNSAFE_NODE'
     assert (identity(path), path.read_bytes()) == before
@@ -264,7 +283,14 @@ def test_malformed_legacy_archive_document_is_typed_and_preserved(harness, docum
 
 
 def test_business_workspace_drift_during_activation_stops_before_commit(harness, monkeypatch):
-    from harness.storage import StorageError, StorageRequest, apply_operation, inspect_layout, plan_operation, recover_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        inspect_layout,
+        plan_operation,
+        recover_operation,
+    )
     from harness.storage.journal import DirectoryOperation
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
@@ -291,7 +317,12 @@ def test_business_workspace_drift_during_activation_stops_before_commit(harness,
 def test_bound_header_drift_during_m1_is_not_committed_or_overwritten(harness, monkeypatch):
     import json
 
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
     from harness.storage.journal import DirectoryOperation
 
     archive = harness / 'history/TASK-009-header-drift'
@@ -339,7 +370,12 @@ def test_selected_grant_body_index_disagreement_is_not_authority(harness):
 
 
 def test_selected_grant_drift_during_activation_preserves_pending_not_commit(harness, monkeypatch):
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
     from harness.storage.journal import DirectoryOperation
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
@@ -364,7 +400,12 @@ def test_selected_grant_drift_during_activation_preserves_pending_not_commit(har
 
 
 def test_source_namespace_drift_after_grant_never_creates_store(harness):
-    from harness.storage import StorageError, StorageRequest, apply_operation, plan_operation
+    from harness.storage import (
+        StorageError,
+        StorageRequest,
+        apply_operation,
+        plan_operation,
+    )
 
     value = plan_operation(harness.parent, StorageRequest(kind='ACTIVATE'))
     decision_id, maintenance = qualified_grant(harness, value)

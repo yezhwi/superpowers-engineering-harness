@@ -1,6 +1,5 @@
 from pathlib import Path
 
-
 REPO = Path(__file__).resolve().parents[1]
 P0 = REPO / "docs/superpowers/plans/2026-09-30-v030-architecture-scope-drift-p0.md"
 P1 = REPO / "docs/superpowers/plans/2026-09-30-v030-architecture-scope-drift-p1.md"

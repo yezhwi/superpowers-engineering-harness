@@ -4,9 +4,9 @@ from importlib import resources
 
 import pytest
 import yaml
+from test_cli_task_recovery import make_repo, run_cli, set_task_state
 
 from harness.quality_gate import InvalidHarnessState, validate_schema
-from test_cli_task_recovery import make_repo, run_cli, set_task_state
 
 
 def test_task_schema_rejects_invalid_persisted_review_reason(tmp_path):

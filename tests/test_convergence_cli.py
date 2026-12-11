@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 import yaml
-
 from evidence_factory import write_complexity_review, write_evidence
 from fixtures.harness import populate_complete_harness
 
@@ -87,9 +86,6 @@ def make_repo(tmp_path: Path, state="GATING", iteration=0, max_iterations=5) -> 
         ]
     }
     (h / "invariants.yaml").write_text(yaml.safe_dump(invs))
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=tmp_path, capture_output=True, text=True
-    ).stdout.strip()
     edir = h / "evidence"
     for etype in ("build", "unit_test"):
         write_evidence(tmp_path, h, etype)

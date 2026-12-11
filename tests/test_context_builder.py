@@ -4,15 +4,14 @@ import copy
 import hashlib
 import json
 import random
-import subprocess
 
 import pytest
 import yaml
+from conftest import harness as harness
 from test_decision import proposal
 from test_interface_contract import contract
 
 from harness import decision, interface_contract, quality_gate, workspace
-from harness.init import init_harness
 
 
 def write_yaml(path, document):
@@ -29,64 +28,6 @@ def set_profile(root, level):
     return task
 
 
-@pytest.fixture
-def harness(tmp_path, monkeypatch):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(tmp_path),
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "--allow-empty",
-            "-qm",
-            "base",
-        ],
-        check=True,
-    )
-    init_harness(tmp_path)
-    root = tmp_path / ".harness"
-    from harness.test_scope import bind_scope_identity
-
-    bind_scope_identity(root, 'TASK-028')
-    task = yaml.safe_load((root / "current-task.yaml").read_text())
-    task["state"] = "CLASSIFIED"
-    task["risk"] = {
-        "level": "Q1",
-        "profile": "FAST",
-        "dimensions": {
-            "scope": "low",
-            "contract": "none",
-            "data": "none",
-            "authorization": "none",
-            "security": "none",
-            "concurrency": "none",
-            "deployment": "none",
-        },
-        "escalation_history": [],
-        "user_changes": {
-            "paths": [],
-            "fingerprint": workspace.protected_paths_fingerprint((), tmp_path),
-        },
-    }
-    task["git"]["base_commit"] = workspace.git_head(tmp_path)
-    task["scope"] = {
-        "owned_paths": ["src/local.py"],
-        "protected_user_paths": ["notes/user.md"],
-    }
-    # Persisted PASS is intentionally false: builder must use live preflight.
-    task["gate"] = {"status": "PASS", "blocked_by": []}
-    write_yaml(root / "current-task.yaml", task)
-    write_yaml(root / "requirements.yaml", {"requirements": []})
-    write_yaml(root / "invariants.yaml", {"invariants": []})
-    monkeypatch.chdir(tmp_path)
-    return root
-
-
 def load_and_build(root):
     from harness.context.builder import build_control_core
     from harness.context.source import FileContextSource
@@ -96,7 +37,10 @@ def load_and_build(root):
 
 
 def enable_required_architecture(harness, *, write_artifact=True):
-    from harness.architecture import architecture_fingerprint, load_architecture_document
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
 
     task = set_profile(harness, "Q2")
     task["scope"]["modules"] = ["app"]
@@ -143,7 +87,7 @@ def enable_required_architecture(harness, *, write_artifact=True):
 
 
 def test_required_architecture_is_authoritative_and_shares_gate_assessment(harness):
-    architecture = enable_required_architecture(harness)
+    enable_required_architecture(harness)
 
     source, _ = load_and_build(harness)
 
@@ -243,7 +187,10 @@ def test_off_architecture_omits_control_projection(harness):
 
 
 def test_architecture_summary_is_one_hop_cycle_safe_and_deduplicated():
-    from harness.architecture import architecture_context_summary, load_architecture_document
+    from harness.architecture import (
+        architecture_context_summary,
+        load_architecture_document,
+    )
     from harness.architecture_gate import ArchitectureAssessment
 
     document = {
@@ -266,7 +213,10 @@ def test_architecture_summary_is_one_hop_cycle_safe_and_deduplicated():
 
 
 def test_architecture_summary_support_only_scope_is_empty_and_shared_dependency_is_deduplicated():
-    from harness.architecture import architecture_context_summary, load_architecture_document
+    from harness.architecture import (
+        architecture_context_summary,
+        load_architecture_document,
+    )
     from harness.architecture_gate import ArchitectureAssessment
 
     model = load_architecture_document({
@@ -304,7 +254,10 @@ def test_architecture_model_rejects_self_dependency():
 
 
 def test_architecture_summary_projects_legal_256_module_bound_without_truncation():
-    from harness.architecture import architecture_context_summary, load_architecture_document
+    from harness.architecture import (
+        architecture_context_summary,
+        load_architecture_document,
+    )
     from harness.architecture_gate import ArchitectureAssessment
 
     modules = []
@@ -572,8 +525,9 @@ def test_context_hides_next_item_for_replay_invalid_v2(harness):
 
 
 def _frozen_alignment(task_id="TASK-028"):
-    from harness.alignment import contract_hash
     from test_alignment import complete_alignment
+
+    from harness.alignment import contract_hash
 
     document = complete_alignment()
     document["task_id"] = task_id
@@ -686,9 +640,14 @@ def test_qualified_decision_contract_ref_resolves_to_decision_id(harness):
 
 
 def test_cross_task_sealed_decision_does_not_false_contract_change(harness):
-    from harness.alignment import ArchitectureFreezeFacts, contract_hash, validate_sealed_freeze
-    from harness.decision import reindex
     from test_decision import proposal
+
+    from harness.alignment import (
+        ArchitectureFreezeFacts,
+        contract_hash,
+        validate_sealed_freeze,
+    )
+    from harness.decision import reindex
 
     record = decision.propose(harness, proposal())
     decision.accept(harness, record["id"], "redis", "accepted_recommendation")

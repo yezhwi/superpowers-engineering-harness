@@ -10,9 +10,9 @@ Covers:
 """
 
 import json
-from importlib import resources
 import subprocess
 import sys
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -26,7 +26,6 @@ from harness.state_machine import (
     is_legal,
     legal_targets,
 )
-
 
 # ---------------------------------------------------------------------------
 # 1. Fixed enum

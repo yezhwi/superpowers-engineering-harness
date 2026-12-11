@@ -12,7 +12,6 @@ import pytest
 
 from harness import publication_fs, publication_journal, transaction
 
-
 PREFIX = "PUBLICATION_FAILURE_CONTEXT "
 MAX_RECORD_BYTES = 2048
 
@@ -221,11 +220,9 @@ def test_member_extraction_failure_cannot_skip_compensation(
         raise helper_error("diagnostic extraction failed")
 
     monkeypatch.setattr(transaction, "_active_publication_member", fail_extraction)
-    actual = None
-    try:
+    with pytest.raises(OSError) as excinfo:
         transaction.publish(root, staged, replace_paths=frozenset({"impact.yaml"}))
-    except BaseException as exc:
-        actual = exc
+    actual = excinfo.value
 
     assert observed["prepare_success"] == 1
     assert observed["injections"] == 1
@@ -262,16 +259,14 @@ def test_abort_failure_extraction_cannot_replace_cancellation(
         return real_extraction(document)
 
     monkeypatch.setattr(transaction, "_active_publication_member", fail_second_extraction)
-    actual = None
-    try:
+    with pytest.raises(KeyboardInterrupt) as excinfo:
         transaction.publish(
             root,
             staged,
             replace_paths=frozenset({"impact.yaml"}),
             after_publish=lambda: (_ for _ in ()).throw(primary),
         )
-    except BaseException as exc:
-        actual = exc
+    actual = excinfo.value
 
     assert observed["prepare_success"] == 1
     assert observed["injections"] == 1
@@ -307,16 +302,14 @@ def test_diagnostic_sink_failure_never_replaces_cancellation(
             pass
 
     monkeypatch.setattr(sys, "stderr", FailedSink())
-    actual = None
-    try:
+    with pytest.raises(KeyboardInterrupt) as excinfo:
         transaction.publish(
             root,
             staged,
             replace_paths=frozenset({"impact.yaml"}),
             after_publish=lambda: (_ for _ in ()).throw(primary),
         )
-    except BaseException as exc:
-        actual = exc
+    actual = excinfo.value
 
     assert observed["prepare_success"] == 1
     assert observed["injections"] == 1

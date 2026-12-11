@@ -4,9 +4,7 @@ import sys
 
 import pytest
 import yaml
-
 from test_convergence_cli import make_repo, run_cli
-
 
 NODE = "tests/test_test_plan.py::test_valid_feature_bugfix_and_critical_invariant_plan_passes"
 

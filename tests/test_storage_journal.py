@@ -37,9 +37,10 @@ def test_ordinary_recovery_never_dispatches_activation_bootstrap(tmp_path):
 
 
 def test_bootstrap_is_durable_before_first_store_object(tmp_path):
+    from storage_journal_factory import OP, activation_plan, authority
+
     from harness.storage.journal import prepare_activation
     from harness.telemetry_lock import telemetry_lock
-    from storage_journal_factory import OP, activation_plan, authority
 
     repo = repository(tmp_path)
     value = activation_plan(repo)
@@ -58,10 +59,11 @@ def test_bootstrap_is_durable_before_first_store_object(tmp_path):
 
 
 def test_turnover_abort_restores_original_inodes_and_preserves_candidate(tmp_path):
-    from harness.storage import admit_storage
-    from harness.storage.journal import prepare_turnover
     from storage_factory import identity
     from storage_journal_factory import OP, authority, turnover_plan
+
+    from harness.storage import admit_storage
+    from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -81,10 +83,11 @@ def test_turnover_abort_restores_original_inodes_and_preserves_candidate(tmp_pat
 
 
 def test_committed_operation_finishes_never_aborts(tmp_path):
-    from harness.storage import StorageError, admit_storage, recover_operation
-    from harness.storage.journal import prepare_turnover
     from storage_factory import identity
     from storage_journal_factory import OP, authority, turnover_plan
+
+    from harness.storage import StorageError, admit_storage, recover_operation
+    from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -105,10 +108,11 @@ def test_committed_operation_finishes_never_aborts(tmp_path):
 def test_unknown_inode_with_identical_bytes_is_not_owned(tmp_path):
     import shutil
 
-    from harness.storage import StorageError, admit_storage
-    from harness.storage.journal import prepare_turnover
     from storage_factory import identity
     from storage_journal_factory import authority, turnover_plan
+
+    from harness.storage import StorageError, admit_storage
+    from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -182,9 +186,10 @@ def test_metadata_read_ignores_access_time_but_not_content_change(tmp_path, monk
 
 @pytest.mark.parametrize("damage", ["frame-bytes", "frame-gap", "frame-symlink", "parent-substitution", "unknown-target"])
 def test_drift_never_restores_over_unknown_objects(tmp_path, damage):
+    from storage_journal_factory import OP, authority, turnover_plan
+
     from harness.storage import StorageError, admit_storage, recover_operation
     from harness.storage.journal import prepare_turnover
-    from storage_journal_factory import OP, authority, turnover_plan
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -220,9 +225,10 @@ def test_drift_never_restores_over_unknown_objects(tmp_path, damage):
 
 
 def test_descriptor_plan_tampering_cannot_expand_recovery_scope(tmp_path):
+    from storage_journal_factory import OP, authority, turnover_plan
+
     from harness.storage import StorageError, admit_storage, recover_operation
     from harness.storage.journal import prepare_turnover
-    from storage_journal_factory import OP, authority, turnover_plan
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -252,10 +258,11 @@ def test_descriptor_plan_tampering_cannot_expand_recovery_scope(tmp_path):
 
 
 def test_unsupported_platform_refuses_before_storage_creation(tmp_path, monkeypatch):
+    from storage_journal_factory import activation_plan, authority
+
     from harness import publication_fs
     from harness.storage.journal import prepare_activation
     from harness.telemetry_lock import telemetry_lock
-    from storage_journal_factory import activation_plan, authority
 
     repo = repository(tmp_path)
     value = activation_plan(repo)
@@ -268,10 +275,11 @@ def test_unsupported_platform_refuses_before_storage_creation(tmp_path, monkeypa
 
 
 def test_changed_plan_and_missing_owner_never_begin(tmp_path):
+    from storage_journal_factory import activation_plan, authority
+
     from harness.storage import StorageError
     from harness.storage.journal import prepare_activation
     from harness.telemetry_lock import telemetry_lock
-    from storage_journal_factory import activation_plan, authority
 
     repo = repository(tmp_path)
     value = activation_plan(repo)
@@ -287,9 +295,10 @@ def test_changed_plan_and_missing_owner_never_begin(tmp_path):
 def test_descriptor_cleanup_does_not_mask_primary_refusal(tmp_path, monkeypatch):
     import os
 
+    from storage_journal_factory import authority, turnover_plan
+
     from harness.storage import StorageError, admit_storage
     from harness.storage.journal import prepare_turnover
-    from storage_journal_factory import authority, turnover_plan
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -319,11 +328,12 @@ def test_descriptor_cleanup_does_not_mask_primary_refusal(tmp_path, monkeypatch)
 def test_cross_device_move_refusal_preserves_source_and_recovers_intent(tmp_path, monkeypatch):
     import errno
 
+    from storage_factory import identity
+    from storage_journal_factory import OP, authority, turnover_plan
+
     from harness import publication_fs
     from harness.storage import admit_storage, recover_operation
     from harness.storage.journal import prepare_turnover
-    from storage_factory import identity
-    from storage_journal_factory import OP, authority, turnover_plan
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -348,10 +358,11 @@ def test_cross_device_move_refusal_preserves_source_and_recovers_intent(tmp_path
 
 
 def test_held_file_descriptor_remains_on_original_root_object(tmp_path):
-    from harness.storage import admit_storage
-    from harness.storage.journal import prepare_turnover
     from storage_factory import identity
     from storage_journal_factory import OP, authority, turnover_plan
+
+    from harness.storage import admit_storage
+    from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -377,9 +388,10 @@ def test_held_file_descriptor_remains_on_original_root_object(tmp_path):
 
 @pytest.mark.parametrize("invalid", ["early-commit", "wrong-next", "duplicate-step"])
 def test_illegal_progress_leaves_recorded_generation_recoverable(tmp_path, invalid):
+    from storage_journal_factory import authority, turnover_plan
+
     from harness.storage import StorageError, admit_storage
     from harness.storage.journal import prepare_turnover
-    from storage_journal_factory import authority, turnover_plan
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -400,10 +412,11 @@ def test_illegal_progress_leaves_recorded_generation_recoverable(tmp_path, inval
 def test_owned_snapshot_copy_preserves_source_and_records_new_member_identity(tmp_path):
     import hashlib
 
-    from harness.storage import StorageError, admit_storage
-    from harness.storage.journal import prepare_turnover
     from storage_factory import identity
     from storage_journal_factory import OP, action, authority, plan
+
+    from harness.storage import StorageError, admit_storage
+    from harness.storage.journal import prepare_turnover
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -431,10 +444,11 @@ def test_owned_snapshot_copy_preserves_source_and_records_new_member_identity(tm
 
 
 def test_regular_and_directory_operations_cannot_overlap(tmp_path):
+    from storage_journal_factory import activation_plan, authority
+
     from harness.storage import StorageError
     from harness.storage.journal import prepare_activation
     from harness.telemetry_lock import telemetry_lock
-    from storage_journal_factory import activation_plan, authority
 
     repo = repository(tmp_path)
     root = repo / ".harness"

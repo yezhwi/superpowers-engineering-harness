@@ -325,6 +325,7 @@ def test_derive_auto_proof_rejects_nonempty_refs_with_zero_atoms(tmp_path):
 
 def test_mechanical_surface_facts_v1_default_preserves_legacy_baseline(tmp_path):
     from test_workspace import committed_repo
+
     from harness.workspace import protected_paths_fingerprint
 
     repo = committed_repo(tmp_path)

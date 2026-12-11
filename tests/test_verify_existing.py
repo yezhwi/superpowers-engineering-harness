@@ -1,6 +1,5 @@
 """Existing-implementation verification does not fake RED or close GitLab."""
 
-import json
 import shlex
 import subprocess
 import sys

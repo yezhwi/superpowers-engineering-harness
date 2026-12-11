@@ -1,14 +1,12 @@
 """Regression tests for v0.2.7 formal Code Review blocking fixes."""
 
-import json
 from pathlib import Path
 
-import pytest
 import yaml
+from test_convergence_cli import make_repo, run_cli
 
 from harness.quality_gate import validate_schema
 from harness.test_plan import validate_test_coverage
-from test_convergence_cli import make_repo, run_cli
 
 
 def test_gating_cannot_transition_to_converged_or_blocked(tmp_path):

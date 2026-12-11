@@ -38,8 +38,8 @@ jobs:
           python -m pip install --upgrade pip "setuptools>=77.0.3" wheel
           python -m pip install --no-build-isolation -e ".[dev]"
 
-      - name: Run ruff lint on src
-        run: python -m ruff check src
+      - name: Run ruff lint on src and tests
+        run: python -m ruff check src tests
 
       - name: Run bounded core pytest verification and wheel isolation
         run: |

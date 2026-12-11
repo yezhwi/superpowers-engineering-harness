@@ -1,10 +1,10 @@
 """A bound task route must never fall back to legacy history-copy turnover."""
 import os
-import yaml
+
 import pytest
-from test_context_builder import harness  # noqa: F401
-from test_storage_migration import activate
+import yaml
 from storage_factory import cli, fixture_store, identity, repository
+from test_storage_migration import activate
 
 
 def test_bound_new_and_recover_archive_once_without_history_copy(harness):
@@ -61,15 +61,16 @@ def test_turnover_requires_committed_activation_and_generation_policy(harness, m
 
 @pytest.mark.parametrize('mutation', ['namespace', 'product', 'template'])
 def test_turnover_rechecks_selected_policy_namespace_before_commit(harness, monkeypatch, mutation):
+    from harness import workspace
     from harness.storage import StorageError
     from harness.storage.journal import DirectoryOperation
     from harness.storage.turnover import replace_bound_task
-    from harness import workspace
     from harness.task_replacement import trusted_architecture_mode
 
     activate(harness)
     task = yaml.safe_load((harness / 'current-task.yaml').read_bytes())
     import shutil
+
     from harness.storage import turnover
     local_templates = harness.parent.with_name(harness.parent.name + '-templates')
     shutil.copytree(turnover.templates_dir(), local_templates)

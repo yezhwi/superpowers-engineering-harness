@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import yaml
-
 from test_quality_gate import make_harness
 
 

@@ -2,8 +2,9 @@
 
 
 def test_mode_off_gate_ignores_malformed_architecture_artifact(tmp_path):
-    from harness.quality_gate import assess_gate
     from test_quality_gate import make_harness
+
+    from harness.quality_gate import assess_gate
 
     harness = make_harness(tmp_path)
     (harness / "architecture.yaml").write_text("malformed: [")
@@ -18,10 +19,13 @@ def test_mode_off_gate_ignores_malformed_architecture_artifact(tmp_path):
 
 def test_required_support_only_change_passes_without_declared_modules(tmp_path):
     import yaml
-
-    from harness.architecture import architecture_fingerprint, load_architecture_document
-    from harness.architecture_gate import assess_architecture
     from test_architecture_gate import fixture
+
+    from harness.architecture import (
+        architecture_fingerprint,
+        load_architecture_document,
+    )
+    from harness.architecture_gate import assess_architecture
 
     root, harness, task, gate = fixture(tmp_path, declared=())
     architecture = yaml.safe_load((harness / "architecture.yaml").read_text())
@@ -45,9 +49,10 @@ def test_required_support_only_change_passes_without_declared_modules(tmp_path):
 
 
 def test_required_production_drift_is_repairable_but_contract_change_is_not(tmp_path):
+    from test_architecture_gate import fixture
+
     from harness.architecture_gate import assess_architecture
     from harness.blockers import GateBlocker, select_recovery
-    from test_architecture_gate import fixture
 
     root, harness, task, gate = fixture(tmp_path, declared=())
     (root / "src/app.py").write_text("changed\n")

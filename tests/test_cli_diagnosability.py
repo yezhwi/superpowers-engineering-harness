@@ -5,8 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
 import pytest
+import yaml
 from jsonschema import ValidationError, validate
 
 from harness.schema_resources import read_schema

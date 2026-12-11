@@ -937,7 +937,9 @@ def test_real_drift_workflow_fails_and_preserves_implementing(tmp_path):
 )
 def test_scope_drift_codes_reject_and_preserve_implementing(tmp_path, boundary_key, boundary_val, expected_code):
     """Transition VERIFYING rejects and preserves IMPLEMENTING state on each SCOPE_DRIFT_* code."""
-    from harness.alignment import ArchitectureFreezeFacts, contract_hash, validate_sealed_freeze
+    from harness.alignment import (
+        contract_hash,
+    )
 
     h = make_repo(tmp_path, state="IMPLEMENTING")
     task = yaml.safe_load((h / "current-task.yaml").read_text())
@@ -1134,7 +1136,9 @@ def test_align_check_on_terminal_state_never_mutates_state_or_convergence(tmp_pa
 def test_mixed_open_decision_and_contract_changed(tmp_path):
     """End-to-end integration test: mixed OPEN_DECISION + CONTRACT_CHANGED -> align check stops and is read-only."""
     from harness import decision
-    from harness.alignment import ArchitectureFreezeFacts, contract_hash, validate_sealed_freeze
+    from harness.alignment import (
+        contract_hash,
+    )
 
     h = make_repo(tmp_path, state="IMPLEMENTING")
 

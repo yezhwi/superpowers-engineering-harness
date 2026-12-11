@@ -1,7 +1,5 @@
 """Saved references must select origin/object, never global same-name fallback."""
 import pytest
-from test_context_builder import harness  # noqa: F401 -- shared pytest fixture
-
 from storage_archive_factory import install_archive
 from storage_factory import fixture_store, repository
 
@@ -131,9 +129,10 @@ def test_scoped_reference_observes_selected_alias_not_whole_appending_index(tmp_
     import subprocess
     import sys
 
+    from storage_factory import ROOT
+
     from harness.source_access import source_scope
     from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
-    from storage_factory import ROOT
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -154,10 +153,11 @@ def test_scope_exit_detects_equal_byte_inode_swap_after_archive_read(tmp_path):
     import subprocess
     import sys
 
+    from storage_factory import ROOT
+
     from harness.context.model import ContextBuildError
     from harness.source_access import source_scope
     from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
-    from storage_factory import ROOT
 
     repo = repository(tmp_path)
     fixture_store(repo)

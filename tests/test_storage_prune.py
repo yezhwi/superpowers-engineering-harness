@@ -1,10 +1,11 @@
 """Legacy prune permission never expands to a bound store."""
-from storage_factory import cli, fixture_store, identity, repository
 from storage_archive_factory import install_archive
+from storage_factory import cli, fixture_store, identity, repository
 
 
 def test_bound_preview_reports_canonical_objects_without_mutating(tmp_path):
     import json
+
     from harness.task_prune import preview
 
     repo = repository(tmp_path)
@@ -26,6 +27,7 @@ def test_bound_preview_reports_canonical_objects_without_mutating(tmp_path):
 
 def test_bound_preview_does_not_hide_unindexed_or_special_archive_nodes(tmp_path):
     import os
+
     from harness.task_prune import preview
 
     repo = repository(tmp_path)
@@ -43,6 +45,7 @@ def test_bound_preview_does_not_hide_unindexed_or_special_archive_nodes(tmp_path
 
 def test_bound_preview_reports_exact_origin_qualified_reference(tmp_path):
     import yaml
+
     from harness.task_prune import preview
 
     repo = repository(tmp_path)

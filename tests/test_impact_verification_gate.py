@@ -1,7 +1,9 @@
 """TASK-010: impact plan required before VERIFYING."""
 
-import subprocess, sys
+import subprocess
+import sys
 from pathlib import Path
+
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent

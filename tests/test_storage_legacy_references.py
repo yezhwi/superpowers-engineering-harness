@@ -1,11 +1,11 @@
 """Explicit M2 inputs: never infer origin or roles from legacy names."""
 import os
+
 import pytest
 import yaml
-from test_context_builder import harness  # noqa: F401
+from storage_factory import identity
 from test_storage_activation import qualified_grant
 from test_storage_migration import activate
-from storage_factory import identity
 
 
 def request(root, source, role='retained_root', alias=None):
@@ -68,8 +68,13 @@ def test_m2_moves_only_explicit_opaque_package_without_inspecting_nested_pending
 
 
 def test_m2_history_keeps_explicit_old_generation_alias_and_original_member(harness):
-    from harness.storage import (ReferenceOrigin, admit_storage, apply_operation, plan_operation,
-                                 resolve_archive)
+    from harness.storage import (
+        ReferenceOrigin,
+        admit_storage,
+        apply_operation,
+        plan_operation,
+        resolve_archive,
+    )
 
     old = harness / '.publication-retained/old-package/history/same-name'
     old.mkdir(parents=True)
@@ -92,8 +97,9 @@ def test_m2_history_keeps_explicit_old_generation_alias_and_original_member(harn
 
 @pytest.mark.parametrize('boundary', ['prepare', 'intent', 'pointer', 'committed', 'retired'])
 def test_m2_real_process_recovery_returns_or_keeps_exact_original_package(harness, boundary):
-    from harness.storage import plan_operation, recover_operation
     from test_storage_migration_recovery import kill_apply
+
+    from harness.storage import plan_operation, recover_operation
 
     old = harness / '.publication-retained/explicit-object'
     old.mkdir(parents=True)
@@ -113,8 +119,9 @@ def test_m2_real_process_recovery_returns_or_keeps_exact_original_package(harnes
 
 
 def test_m2_occupied_rollback_source_preserves_both_objects(harness):
-    from harness.storage import StorageError, plan_operation, recover_operation
     from test_storage_migration_recovery import kill_apply
+
+    from harness.storage import StorageError, plan_operation, recover_operation
 
     old = harness / '.publication-retained/explicit-object'
     old.mkdir(parents=True)
@@ -168,6 +175,7 @@ def test_m2_source_inode_substitution_stales_exact_selected_grant(harness):
 
 def test_m2_rejects_unclassified_overlap_foreign_origin_and_live_control_sources(harness):
     from copy import deepcopy
+
     from harness.storage import StorageError, StorageRequest, plan_operation
 
     root = harness / '.publication-retained/explicit-object'

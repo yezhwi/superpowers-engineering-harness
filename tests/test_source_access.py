@@ -10,10 +10,16 @@ import pytest
 
 
 def test_archive_handle_adapter_keeps_member_inode_revalidation(tmp_path):
-    from harness import source_access
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
-    from storage_factory import repository, fixture_store
     from storage_archive_factory import install_archive
+    from storage_factory import fixture_store, repository
+
+    from harness import source_access
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     repo = repository(tmp_path)
     fixture_store(repo)

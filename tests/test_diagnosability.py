@@ -1,14 +1,12 @@
 """Production diagnosability contract tests."""
 
 from importlib import resources
-
 from pathlib import Path
 
 import pytest
 import yaml
 
 from harness.diagnosability import load_contract, validate_contract
-
 
 VALID_REQUIRED = {
     "version": 1,

@@ -7,7 +7,6 @@ from jsonschema import ValidationError, validate
 
 from harness.schema_resources import read_schema
 
-
 DIGEST = "sha256:" + "a" * 64
 OTHER_DIGEST = "sha256:" + "b" * 64
 

@@ -3,7 +3,14 @@
 import pytest
 
 from harness.execution_proof import valid
-from harness.verification_batch import Batch, BatchPlanError, append_observation, plan_batches, progress, rerun
+from harness.verification_batch import (
+    Batch,
+    BatchPlanError,
+    append_observation,
+    plan_batches,
+    progress,
+    rerun,
+)
 
 NODE_A = "tests/test_a.py::test_a"
 NODE_B = "tests/test_b.py::test_b"

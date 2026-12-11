@@ -371,7 +371,10 @@ def test_plan_fingerprint_normalizes_omitted_optional_lists():
 
 
 def test_plan_initialization_accepts_matching_fingerprint_and_short_circuits_stale(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_initialization
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_initialization,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -394,7 +397,10 @@ def test_plan_initialization_accepts_matching_fingerprint_and_short_circuits_sta
 
 
 def test_plan_initialization_rejects_execution_item_not_in_plan(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_initialization
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_initialization,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -551,7 +557,10 @@ def test_plan_reconciliation_documents_matches_pending_wrapper_shape(tmp_path):
 
 
 def test_final_plan_reconciliation_reports_only_unreconciled_nonterminal_item(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -572,7 +581,10 @@ def test_final_plan_reconciliation_reports_only_unreconciled_nonterminal_item(tm
 
 
 def test_final_plan_reconciliation_rejects_supersession_cycle(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -608,7 +620,10 @@ def test_final_plan_reconciliation_rejects_supersession_cycle(tmp_path):
 
 
 def test_final_plan_reconciliation_rejects_missing_qualified_parent_case(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -634,7 +649,10 @@ def test_final_plan_reconciliation_rejects_missing_qualified_parent_case(tmp_pat
 
 
 def test_final_plan_reconciliation_requires_item_owned_evidence(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -660,7 +678,10 @@ def test_final_plan_reconciliation_requires_item_owned_evidence(tmp_path):
 
 
 def test_final_plan_reconciliation_rejects_missing_item_evidence_record(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -677,7 +698,10 @@ def test_final_plan_reconciliation_rejects_missing_item_evidence_record(tmp_path
 def test_final_plan_reconciliation_requires_item_evidence_to_cover_manual_case(tmp_path):
     import json
 
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -702,7 +726,10 @@ def test_final_plan_reconciliation_requires_item_evidence_to_cover_manual_case(t
 
 
 def test_final_plan_reconciliation_requires_surface_refs_for_surface_item(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -717,7 +744,10 @@ def test_final_plan_reconciliation_requires_surface_refs_for_surface_item(tmp_pa
 def test_final_plan_reconciliation_requires_item_evidence_to_cover_automated_node(tmp_path):
     import json
 
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -817,7 +847,10 @@ def test_final_plan_reconciliation_excludes_unchanged_protected_surface_from_pro
 
 
 def test_final_plan_reconciliation_rejects_missing_requirement_reference(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()
@@ -832,7 +865,10 @@ def test_final_plan_reconciliation_rejects_missing_requirement_reference(tmp_pat
 
 
 def test_final_plan_reconciliation_rejects_unaccepted_decision_reference(tmp_path):
-    from harness.plan_reconciliation import plan_fingerprint, validate_plan_reconciliation
+    from harness.plan_reconciliation import (
+        plan_fingerprint,
+        validate_plan_reconciliation,
+    )
 
     harness_dir = tmp_path / ".harness"
     harness_dir.mkdir()

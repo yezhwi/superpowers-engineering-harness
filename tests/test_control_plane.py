@@ -4,16 +4,15 @@ Each wraps the existing deterministic script logic; no re-implementation.
 """
 
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 import yaml
+from evidence_factory import write_complexity_review, write_evidence
 
 from harness import controlplane, quality_gate
-from evidence_factory import write_complexity_review, write_evidence
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -278,6 +277,7 @@ def test_align_revise_command_is_available(tmp_path):
     task["state"] = "PLANNED"
     (h / "current-task.yaml").write_text(yaml.safe_dump(task))
     from test_alignment import complete_alignment
+
     from harness.alignment import contract_hash
 
     alignment = complete_alignment()
@@ -513,14 +513,14 @@ def test_controlplane_has_no_generic_dynamic_module_loader():
 
 
 def test_status_renders_state(tmp_path):
-    h = make_repo(tmp_path, state="GATING")
+    make_repo(tmp_path, state="GATING")
     result = run_cli(tmp_path, "status")
     assert result.returncode == 0
     assert "State        GATING" in result.stdout
 
 
 def test_status_from_repository_subdirectory_uses_root_harness(tmp_path):
-    h = make_repo(tmp_path, state="GATING")
+    make_repo(tmp_path, state="GATING")
     nested = tmp_path / "src" / "nested"
     nested.mkdir(parents=True)
 
@@ -683,7 +683,7 @@ def test_evidence_writes_head_bound_json(tmp_path):
 
 def test_evidence_failing_command_still_saved(tmp_path):
     make_repo(tmp_path)
-    result = run_cli(
+    run_cli(
         tmp_path,
         "evidence",
         "--type",

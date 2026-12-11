@@ -36,8 +36,9 @@ def test_unknown_bound_registry_never_falls_back_to_empty_legacy_history(tmp_pat
 
 @pytest.mark.parametrize("form", ["relative", "harness", "absolute", "digest-fragment"])
 def test_supported_legacy_forms_resolve_only_explicit_owner_generation(tmp_path, form):
-    from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
     from storage_archive_factory import install_archive
+
+    from harness.storage import ReferenceOrigin, admit_storage, resolve_archive
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -55,8 +56,14 @@ def test_supported_legacy_forms_resolve_only_explicit_owner_generation(tmp_path,
 
 
 def test_same_archive_alias_in_two_generations_never_falls_back(tmp_path):
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
     from storage_archive_factory import install_archive
+
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -75,8 +82,14 @@ def test_same_archive_alias_in_two_generations_never_falls_back(tmp_path):
 
 
 def test_absolute_old_workspace_requires_registered_origin_not_string_replacement(tmp_path):
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
     from storage_archive_factory import install_archive
+
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -90,8 +103,14 @@ def test_absolute_old_workspace_requires_registered_origin_not_string_replacemen
 
 @pytest.mark.parametrize("damage", ["descriptor-inode", "member-inode", "missing-member", "missing-alias", "duplicate-alias"])
 def test_missing_or_replaced_selected_object_fails_closed(tmp_path, damage):
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
     from storage_archive_factory import install_archive
+
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -115,10 +134,11 @@ def test_missing_or_replaced_selected_object_fails_closed(tmp_path, damage):
 def test_registry_and_archived_task_document_disagreement_refuses_new_identity(tmp_path):
     import hashlib
 
-    from harness.storage import admit_storage
-    from harness.task_identity import TaskIdentityError, require_available
     from storage_archive_factory import encoded, install_archive
     from storage_factory import identity
+
+    from harness.storage import admit_storage
+    from harness.task_identity import TaskIdentityError, require_available
 
     repo = repository(tmp_path)
     store, _, _ = fixture_store(repo)
@@ -142,9 +162,10 @@ def test_registry_and_archived_task_document_disagreement_refuses_new_identity(t
 
 
 def test_original_archive_alias_identity_cannot_escape_persistent_reservations(tmp_path):
+    from storage_archive_factory import install_archive
+
     from harness.storage import admit_storage
     from harness.task_identity import TaskIdentityError, require_available
-    from storage_archive_factory import install_archive
 
     repo = repository(tmp_path)
     fixture_store(repo)
@@ -154,7 +175,12 @@ def test_original_archive_alias_identity_cannot_escape_persistent_reservations(t
 
 
 def test_missing_archive_is_not_fuzzy_matched(tmp_path):
-    from harness.storage import ReferenceOrigin, StorageError, admit_storage, resolve_archive
+    from harness.storage import (
+        ReferenceOrigin,
+        StorageError,
+        admit_storage,
+        resolve_archive,
+    )
 
     repo = repository(tmp_path)
     fixture_store(repo)

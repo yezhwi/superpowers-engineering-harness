@@ -1,6 +1,7 @@
 """TASK-010: persisted impact analysis control plane."""
 
-import subprocess, sys
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest

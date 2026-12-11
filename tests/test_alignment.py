@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harness.alignment import ArchitectureFreezeFacts, AlignmentError, load_alignment
+from harness.alignment import AlignmentError, ArchitectureFreezeFacts, load_alignment
 
 
 def complete_alignment() -> dict:
@@ -433,6 +433,7 @@ def test_v2_drift_compares_architecture_and_existing_contract_facts(tmp_path):
 
 def test_validate_sealed_freeze_requires_explicit_architecture_bootstrap_policy():
     import inspect
+
     from harness.alignment import validate_sealed_freeze
 
     parameters = inspect.signature(validate_sealed_freeze).parameters
@@ -586,6 +587,7 @@ def test_scope_drift_classifier_ignores_private_change():
 
 def test_validate_freeze_rejects_stale_digest_without_mutation():
     from copy import deepcopy
+
     from harness.alignment import AlignmentError, contract_hash, validate_freeze
 
     document = complete_alignment()

@@ -76,10 +76,11 @@ def test_legacy_nested_root_regular_publication_uses_shared_owner(tmp_path):
 
 @pytest.mark.parametrize('version', [1, 2])
 def test_low_level_regular_prepare_cannot_overlap_directory_coordination(tmp_path, version):
+    from storage_journal_factory import authority, turnover_plan
+
     from harness import publication_journal, transaction_recovery
     from harness.storage import admit_storage
     from harness.storage.journal import prepare_turnover
-    from storage_journal_factory import authority, turnover_plan
 
     repo = repository(tmp_path)
     fixture_store(repo)

@@ -81,9 +81,10 @@ def test_sync_plan_fingerprint_refuses_execution_history(tmp_path):
 
 
 def replanned_prefix(harness_dir):
-    from harness.plan_execution import append_plan_transition
     from test_alignment import complete_alignment
     from test_plan_execution import proof_receipt
+
+    from harness.plan_execution import append_plan_transition
     document, execution = write_v2(harness_dir)
     execution = append_plan_transition(document, execution, {
         'item': 'P-001', 'from': 'PENDING', 'to': 'IN_PROGRESS', 'action': 'BEGIN'})
@@ -117,7 +118,11 @@ def test_q3_replanned_entry_preserves_terminal_prefix_and_starts_pending_suffix(
 
 @pytest.mark.parametrize('damage', ['missing-revision', 'unfrozen', 'wrong-task', 'active', 'all-complete', 'pending-before-terminal', 'bad-journal'])
 def test_q3_replanned_entry_refuses_unsafe_history_without_rewriting(tmp_path, damage):
-    from harness.plan_reconciliation import PlanArtifactError, validate_plan_initialization, plan_fingerprint
+    from harness.plan_reconciliation import (
+        PlanArtifactError,
+        plan_fingerprint,
+        validate_plan_initialization,
+    )
     root = tmp_path / '.harness'
     document, execution, alignment = replanned_prefix(root)
     if damage == 'missing-revision':

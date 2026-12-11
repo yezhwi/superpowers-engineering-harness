@@ -304,8 +304,9 @@ def test_align_status_reports_unfrozen_state(tmp_path):
 
 
 def test_align_status_rejects_frozen_open_loop(tmp_path):
-    from harness.alignment import contract_hash
     from test_alignment import complete_alignment
+
+    from harness.alignment import contract_hash
 
     path = repo(tmp_path)
     document = complete_alignment()
@@ -322,9 +323,10 @@ def test_align_status_rejects_frozen_open_loop(tmp_path):
 
 
 def test_align_status_rejects_persisted_proposed_decision(tmp_path):
+    from test_alignment import complete_alignment
+
     from harness import decision
     from harness.alignment import contract_hash, validate_sealed_freeze
-    from test_alignment import complete_alignment
 
     path = repo(tmp_path)
     assert cli(path, "decision", "propose", "--topic", "scope", "--question", "choose", "--context", "x", "--option", "a=A", "--recommend", "a", "--reason", "x").returncode == 0
@@ -445,8 +447,9 @@ def _freeze(path: Path, document: dict) -> None:
 
 
 def test_align_diff_detects_rewritten_in_document_hash(tmp_path):
-    from harness.alignment import contract_hash
     from test_alignment import complete_alignment
+
+    from harness.alignment import contract_hash
 
     path = repo(tmp_path)
     document = complete_alignment()
@@ -462,10 +465,11 @@ def test_align_diff_detects_rewritten_in_document_hash(tmp_path):
 
 
 def test_align_diff_detects_accepted_option_change(tmp_path):
-    from harness.alignment import contract_hash, validate_sealed_freeze
-    from harness.decision import accept, load_decisions, propose
     from test_alignment import complete_alignment
     from test_decision import proposal
+
+    from harness.alignment import contract_hash, validate_sealed_freeze
+    from harness.decision import accept, load_decisions, propose
 
     path = repo(tmp_path)
     harness = path / ".harness"
@@ -500,8 +504,9 @@ def test_align_diff_detects_accepted_option_change(tmp_path):
 
 
 def test_align_check_prints_blocked_open_loop_and_next_action(tmp_path):
-    from harness.alignment import contract_hash, validate_sealed_freeze
     from test_alignment import complete_alignment
+
+    from harness.alignment import contract_hash, validate_sealed_freeze
 
     path = repo(tmp_path)
     document = complete_alignment()

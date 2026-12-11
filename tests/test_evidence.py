@@ -136,8 +136,8 @@ def test_reuse_miss_allocates_immutable_suffix(tmp_path, phase):
 
 
 def _assert_actual_test_reuses_latest(tmp_path, phase=None):
-    from test_task_replacement import committed_repo
     from test_cli_task_recovery import run_cli
+    from test_task_replacement import committed_repo
 
     repo = committed_repo(tmp_path)
     (repo / "tests").mkdir()
@@ -430,7 +430,7 @@ def test_collect_integration_related_scope_records_scope(tmp_path):
 
 
 def test_collect_timeout_records_deterministic_failed_evidence():
-    from harness.collect_evidence import _TrustedLocalCommand, _collect
+    from harness.collect_evidence import _collect, _TrustedLocalCommand
 
     evidence = _collect(
         "build",
@@ -443,7 +443,7 @@ def test_collect_timeout_records_deterministic_failed_evidence():
 
 
 def test_collect_timeout_normalizes_byte_output_and_records_detail(monkeypatch):
-    from harness.collect_evidence import _TrustedLocalCommand, _collect
+    from harness.collect_evidence import _collect, _TrustedLocalCommand
 
     original_run = subprocess.run
 
