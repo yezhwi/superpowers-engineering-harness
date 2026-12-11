@@ -265,6 +265,9 @@ def reader_identity():
     modules = {}
     for name in ('storage/__init__.py', 'storage/layout.py', 'storage/journal.py', 'storage/archive.py',
                  'storage/migration.py', 'storage/turnover.py', 'storage/experiments.py', '_scope_replay.py', 'controlplane.py',
+                 'commands/__init__.py', 'commands/_common.py', 'commands/alignment_contracts.py',
+                 'commands/findings_contracts.py', 'commands/lifecycle_transitions.py', 'commands/plan_architecture.py',
+                 'commands/reviews_evidence.py', 'commands/tasks_impact.py',
                  'errors.py', 'init.py', 'templates.py', 'source_access.py', 'publication_core.py', 'publication_fs.py',
                  'transaction_recovery.py', 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'decision.py',
                  'schema_resources.py', 'workspace.py', 'git_query.py', 'cli.py', 'cli_parser.py',

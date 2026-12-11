@@ -802,3 +802,424 @@ def test_cli_module_monkeypatch_seams_intercept_parser_and_choices(
         ("evidence", "custom_probe"),
         ("context", "CUSTOM_TRIGGER"),
     ]
+
+
+def test_controlplane_domain_decomposition_harness_root_seam_and_monkeypatch_hub(
+    tmp_path, monkeypatch
+):
+    import ast
+    from contextlib import contextmanager
+
+    from harness import controlplane
+    from harness.context.dependency_closure import (
+        ADAPTERS,
+        ALLOWED,
+        assert_trusted_closure,
+    )
+    from harness.storage.migration import reader_identity
+
+    src_root = REPO / "src" / "harness"
+    cp_path = src_root / "controlplane.py"
+    assert cp_path.is_file()
+    cp_lines = cp_path.read_text(encoding="utf-8").splitlines()
+    assert len(cp_lines) < 700, f"controlplane.py too large: {len(cp_lines)} LOC"
+
+    expected_command_modules = (
+        "commands/__init__.py",
+        "commands/_common.py",
+        "commands/alignment_contracts.py",
+        "commands/findings_contracts.py",
+        "commands/lifecycle_transitions.py",
+        "commands/plan_architecture.py",
+        "commands/reviews_evidence.py",
+        "commands/tasks_impact.py",
+    )
+    reader_modules = set(reader_identity()["modules"])
+    for rel in expected_command_modules:
+        mod_path = src_root / rel
+        assert mod_path.is_file(), f"missing {rel}"
+        text = mod_path.read_text(encoding="utf-8")
+        line_count = len(text.splitlines())
+        assert line_count < 950, f"{rel} too large: {line_count} LOC"
+        assert "def _load(" not in text
+        lowered = text.lower()
+        assert "gitlab.com" not in lowered
+        assert "glab " not in lowered
+        assert "issues.close" not in lowered
+        assert rel in reader_modules, f"{rel} missing from reader_identity"
+
+    assert_trusted_closure(src_root)
+    for mod_name in sorted(ALLOWED - set(ADAPTERS)):
+        mod_file = src_root / (mod_name.replace(".", "/") + ".py")
+        if mod_file.is_file():
+            src_txt = mod_file.read_text(encoding="utf-8")
+            tree = ast.parse(src_txt, filename=str(mod_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    names = {a.name for a in node.names}
+                    assert "controlplane" not in mod and "commands" not in mod
+                    if mod in {"", "harness"}:
+                        assert not ({"controlplane", "commands"} & names)
+
+    # Zero scattered Path(".harness") calls across controlplane.py and commands/*.py,
+    # and _cmd_gate_convergence in controlplane.py remains sole DECISION:/convergence authority.
+    assert hasattr(controlplane, "harness_root")
+    assert controlplane.harness_root() == Path(".harness")
+
+    hardcoded_roots: list[str] = []
+    decision_emitters: set[str] = set()
+    convergence_mutators: set[str] = set()
+    for check_path in (
+        cp_path,
+        *(src_root / rel for rel in expected_command_modules),
+    ):
+        tree = ast.parse(
+            check_path.read_text(encoding="utf-8"), filename=str(check_path)
+        )
+        for node in ast.walk(tree):
+            is_path_call = isinstance(node, ast.Call) and (
+                (isinstance(node.func, ast.Name) and node.func.id == "Path")
+                or (isinstance(node.func, ast.Attribute) and node.func.attr == "Path")
+            )
+            if (
+                is_path_call
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                and (
+                    node.args[0].value == ".harness"
+                    or node.args[0].value.startswith(".harness/")
+                )
+            ):
+                hardcoded_roots.append(
+                    f"{check_path.relative_to(REPO)}:{node.lineno}"
+                )
+            if isinstance(node, ast.FunctionDef):
+                for subnode in ast.walk(node):
+                    if (
+                        isinstance(subnode, ast.Constant)
+                        and isinstance(subnode.value, str)
+                        and "DECISION:" in subnode.value
+                    ):
+                        decision_emitters.add(
+                            f"{check_path.name}:{node.name}"
+                        )
+                    if (
+                        isinstance(subnode, ast.Subscript)
+                        and isinstance(subnode.ctx, (ast.Store, ast.Del))
+                        and isinstance(subnode.slice, ast.Constant)
+                        and subnode.slice.value == "convergence"
+                    ):
+                        convergence_mutators.add(
+                            f"{check_path.name}:{node.name}"
+                        )
+
+    assert hardcoded_roots == [], f"scattered Path('.harness'): {hardcoded_roots}"
+    assert decision_emitters == {"controlplane.py:_cmd_gate_convergence"}
+    assert convergence_mutators == {"controlplane.py:_cmd_gate_convergence"}
+
+    # Dynamic monkeypatch interception across extracted command handlers
+    events: list[str] = []
+    custom_root = tmp_path / "custom-harness"
+    custom_root.mkdir()
+
+    @contextmanager
+    def fake_admission(root: Path):
+        events.append(f"admit:{root.name}")
+        yield
+
+    monkeypatch.setattr(controlplane, "harness_root", lambda: custom_root)
+    monkeypatch.setattr(controlplane, "publication_admission", fake_admission)
+    monkeypatch.setattr(
+        controlplane,
+        "load_task",
+        lambda root: (
+            events.append(f"load:{root.name}")
+            or {"task": {"id": "TASK-999"}, "state": "IMPLEMENTING"}
+        ),
+    )
+    monkeypatch.setattr(
+        controlplane,
+        "_findings",
+        lambda root: (events.append(f"findings:{root.name}") or []),
+    )
+    monkeypatch.setattr(
+        controlplane,
+        "print",
+        lambda *args, **_kw: events.append(f"print:{' '.join(map(str, args))}"),
+        raising=False,
+    )
+
+    assert controlplane.cmd_finding_list() == 0
+    assert "admit:custom-harness" in events
+    assert "findings:custom-harness" in events
+    assert any(e.startswith("print:") for e in events)
+
+    events.clear()
+    assert controlplane.cmd_review_outcome("PASS", "REVIEW_CLEAN", []) == 1
+    assert events[0] == "admit:custom-harness"
+    assert "load:custom-harness" in events
+
+    events.clear()
+    monkeypatch.setattr(
+        controlplane,
+        "_cmd_task_classify_locked",
+        lambda level, dims: (events.append(f"classify:{level}") or 1),
+    )
+    assert controlplane.cmd_task_classify("Q1", {}) == 1
+    assert events == ["admit:custom-harness", "classify:Q1"]
+
+    events.clear()
+    monkeypatch.setattr(
+        controlplane,
+        "_verify_record",
+        lambda kind, rid, ref: (events.append(f"verify:{kind}:{rid}") or 0),
+    )
+    assert controlplane.cmd_requirement_verify("REQ-001", "ev.json") == 0
+    assert controlplane.cmd_invariant_verify("INV-001", "ev.json") == 0
+    assert events == ["verify:requirement:REQ-001", "verify:invariant:INV-001"]
+
+
+def test_controlplane_cmd_evidence_harness_root_and_collaborator_monkeypatch_parity(
+    tmp_path, monkeypatch
+):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from harness import controlplane
+
+    custom_root = tmp_path / "isolated-harness"
+    custom_root.mkdir()
+    captured: list[object] = []
+
+    @contextmanager
+    def ok_admission(root: Path):
+        captured.append(("admit", root))
+        yield
+
+    monkeypatch.setattr(controlplane, "harness_root", lambda: custom_root)
+    monkeypatch.setattr(controlplane, "publication_admission", ok_admission)
+    monkeypatch.setattr(
+        controlplane,
+        "print",
+        lambda *args, **_kw: captured.append(("print", " ".join(map(str, args)))),
+        raising=False,
+    )
+
+    # FND-001: cmd_evidence must forward --harness-dir from harness_root()
+    # and resolve controlplane.collect_evidence dynamically.
+    fake_collect = SimpleNamespace(
+        VALID_TYPES=controlplane.collect_evidence.VALID_TYPES,
+        main=lambda argv: (captured.append(("collect_main", list(argv))) or 0),
+    )
+    monkeypatch.setattr(controlplane, "collect_evidence", fake_collect)
+    assert controlplane.cmd_evidence("build", "true") == 0
+    collect_calls = [item[1] for item in captured if item[0] == "collect_main"]
+    assert len(collect_calls) == 1
+    assert "--harness-dir" in collect_calls[0]
+    idx = collect_calls[0].index("--harness-dir")
+    assert collect_calls[0][idx + 1] == str(custom_root)
+
+    # FND-002: replacing collaborator modules / helpers directly on controlplane
+    # must intercept extracted domain command modules dynamically.
+    captured.clear()
+    monkeypatch.setattr(
+        controlplane,
+        "load_task",
+        lambda _root: {"task": {"id": "TASK-001"}, "state": "DONE"},
+    )
+    fake_workspace = SimpleNamespace(
+        WorkspaceError=controlplane.workspace.WorkspaceError,
+        git_head=lambda: (_ for _ in ()).throw(
+            controlplane.workspace.WorkspaceError("PATCHED_WORKSPACE_HEAD")
+        ),
+    )
+    monkeypatch.setattr(controlplane, "workspace", fake_workspace)
+    assert controlplane.cmd_task_new("TASK-002", "next") == 2
+    assert any(
+        kind == "print" and "PATCHED_WORKSPACE_HEAD" in msg
+        for kind, msg in captured
+    )
+
+    captured.clear()
+    monkeypatch.setattr(
+        controlplane,
+        "load_task",
+        lambda _root: {
+            "task": {"id": "TASK-001", "title": "t", "type": "feature"},
+            "state": "CONVERGED",
+            "risk": {
+                "level": "Q1",
+                "profile": "FAST",
+                "dimensions": {
+                    "scope": "low",
+                    "contract": "none",
+                    "data": "none",
+                    "authorization": "none",
+                    "security": "none",
+                    "concurrency": "none",
+                    "deployment": "none",
+                },
+                "escalation_history": [],
+            },
+            "iteration": 0,
+            "max_iterations": 5,
+            "git": {
+                "base_ref": "main",
+                "base_commit": "a" * 40,
+                "head_at_start": "a" * 40,
+                "head": "a" * 40,
+            },
+            "timestamps": {
+                "created_at": "2026-12-10T00:00:00+00:00",
+                "updated_at": "2026-12-10T00:00:00+00:00",
+            },
+        },
+    )
+    monkeypatch.setattr(controlplane, "save_task", lambda *_a, **_kw: None)
+    fake_qg = SimpleNamespace(
+        InvalidHarnessState=controlplane.quality_gate.InvalidHarnessState,
+        AlignmentRepairRequired=controlplane.quality_gate.AlignmentRepairRequired,
+        validate_schema=lambda *_a, **_kw: captured.append(
+            ("patched_qg_validate_schema", True)
+        ),
+        gate_command_errors=lambda: (RuntimeError,),
+        run_gate=lambda *_a, **_kw: (
+            captured.append(("patched_qg_run_gate", True)) or ("BLOCKED", [])
+        ),
+    )
+    monkeypatch.setattr(controlplane, "quality_gate", fake_qg)
+    assert controlplane.cmd_transition("GATING") == 1
+    assert ("patched_qg_run_gate", True) in captured
+    assert controlplane.cmd_transition("DONE") == 1
+    assert ("patched_qg_validate_schema", True) in captured
+
+    captured.clear()
+    fake_tx = SimpleNamespace(
+        atomic_write=lambda path, data: captured.append(
+            ("patched_tx_write", path.name)
+        )
+    )
+    fake_sa = SimpleNamespace(
+        exists=lambda _p: False,
+        read_text=lambda _p: "requirements: []\n",
+    )
+    monkeypatch.setattr(controlplane, "transaction", fake_tx)
+    monkeypatch.setattr(controlplane, "source_access", fake_sa)
+    assert controlplane.cmd_align("init") == 0
+    assert ("patched_tx_write", "alignment.yaml") in captured
+
+    captured.clear()
+
+    @contextmanager
+    def teardown_fail_admission(_root: Path):
+        yield
+        raise OSError("TEARDOWN_BOOM")
+
+    monkeypatch.setattr(controlplane, "publication_admission", teardown_fail_admission)
+    monkeypatch.setattr(
+        controlplane,
+        "_post_commit_warning",
+        lambda msg: captured.append(("patched_warning", msg)),
+    )
+    monkeypatch.setattr(
+        controlplane,
+        "load_task",
+        lambda _root: {
+            "task": {"id": "TASK-001", "title": "t", "type": "feature"},
+            "state": "BLOCKED",
+            "risk": {
+                "level": "Q1",
+                "profile": "FAST",
+                "dimensions": {
+                    "scope": "low",
+                    "contract": "none",
+                    "data": "none",
+                    "authorization": "none",
+                    "security": "none",
+                    "concurrency": "none",
+                    "deployment": "none",
+                },
+                "escalation_history": [],
+            },
+            "gate": {
+                "status": "BLOCKED",
+                "blocked_by": [
+                    {
+                        "code": "EVIDENCE_MISSING",
+                        "category": "verification",
+                        "source": "unit_test",
+                        "message": "missing unit test",
+                    }
+                ],
+            },
+            "iteration": 1,
+            "max_iterations": 5,
+            "git": {
+                "base_ref": "main",
+                "base_commit": "a" * 40,
+                "head_at_start": "a" * 40,
+                "head": "a" * 40,
+            },
+            "timestamps": {
+                "created_at": "2026-12-10T00:00:00+00:00",
+                "updated_at": "2026-12-10T00:00:00+00:00",
+            },
+        },
+    )
+    monkeypatch.setattr(controlplane, "quality_gate", controlplane.quality_gate)
+    assert controlplane.cmd_resume() == 0
+    assert any(kind == "patched_warning" for kind, _ in captured)
+
+    # AST guard: zero bare static collaborator loads inside commands/*.py function bodies
+    import ast
+
+    cp_all = set(controlplane.__all__) - {"_publication_entry"}
+    static_leaks: list[str] = []
+    for mod_path in sorted((REPO / "src" / "harness" / "commands").glob("*.py")):
+        if mod_path.name in {"__init__.py", "_common.py"}:
+            continue
+        tree = ast.parse(
+            mod_path.read_text(encoding="utf-8"), filename=str(mod_path)
+        )
+        for top in tree.body:
+            if not isinstance(top, ast.FunctionDef):
+                continue
+            bound: set[str] = set()
+            for n in ast.walk(top):
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    for a in n.args.posonlyargs + n.args.args + n.args.kwonlyargs:
+                        bound.add(a.arg)
+                    if n.args.vararg:
+                        bound.add(n.args.vararg.arg)
+                    if n.args.kwarg:
+                        bound.add(n.args.kwarg.arg)
+                    if (
+                        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and n is not top
+                    ):
+                        bound.add(n.name)
+                elif isinstance(n, ast.ClassDef):
+                    bound.add(n.name)
+                elif isinstance(n, ast.Name) and isinstance(
+                    n.ctx, (ast.Store, ast.Del)
+                ):
+                    bound.add(n.id)
+                elif isinstance(n, ast.ExceptHandler) and n.name:
+                    bound.add(n.name)
+                elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                    for alias in n.names:
+                        bound.add(alias.asname or alias.name.split(".")[0])
+            for stmt in top.body:
+                for node in ast.walk(stmt):
+                    if (
+                        isinstance(node, ast.Name)
+                        and isinstance(node.ctx, ast.Load)
+                        and node.id in cp_all
+                        and node.id not in bound
+                    ):
+                        static_leaks.append(
+                            f"{mod_path.name}:{node.lineno}:{top.name}:{node.id}"
+                        )
+    assert static_leaks == [], f"static controlplane collaborator loads: {static_leaks}"
