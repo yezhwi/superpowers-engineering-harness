@@ -232,259 +232,270 @@ def _print_alignment_blocked(issues: list[alignment.AlignmentIssue]) -> None:
         cp_print(f"Next: {_cp()._alignment_next_action(issues)}", file=sys.stderr)
 
 
-@_publication_entry
-def cmd_align(command: str, *, reason: str | None = None) -> int:
-    """Bootstrap or inspect one Alignment artifact without workflow changes."""
-    harness_dir = cp_harness_root()
-    path = harness_dir / "alignment.yaml"
-    if command == "init":
-        if _cp().source_access.exists(path):
-            cp_print("ALIGNMENT_EXISTS", file=sys.stderr)
-            return 1
-        task = cp_load_task(harness_dir)
-        requirements = yaml.safe_load(_cp().source_access.read_text(harness_dir / "requirements.yaml"))
-        records = requirements.get("requirements", [])
-        acs = [
-            {"id": f"AC-{index:03d}", "description": record["statement"], "requirement_ids": [record["id"]]}
-            for index, record in enumerate(records, 1)
-        ]
-        document = {
-            "version": 1, "task_id": task["task"]["id"],
-            "goal": {"summary": task["task"]["title"] or "Alignment draft"},
-            "scope": {"in": ["task contract"], "out": ["unspecified"]},
-            "non_goals": [], "boundaries": [], "constraints": [], "assumptions": [],
-            "acceptance_criteria": acs, "implementation_surfaces": [], "verification": [],
-            "decision_ids": [], "interface_contract_ids": [], "open_questions": [],
-            "open_decisions": [], "open_loops": [],
-            "freeze": {"frozen": False, "frozen_at": None, "contract_hash": None},
-        }
-        _cp().transaction.atomic_write(path, yaml.safe_dump(document, sort_keys=False).encode())
-        cp_print("ALIGNMENT_DRAFT_CREATED")
-        return 0
-    try:
-        document = _cp().alignment.load_alignment(harness_dir)
-    except _cp().alignment.AlignmentError as exc:
-        cp_print(str(exc), file=sys.stderr)
+def _cmd_align_init(harness_dir: Path, path: Path) -> int:
+    if _cp().source_access.exists(path):
+        cp_print("ALIGNMENT_EXISTS", file=sys.stderr)
         return 1
-    if command == "revise":
-        sealed_path = harness_dir / "alignment-freeze.yaml"
-        if not reason or not reason.strip():
-            cp_print("ALIGNMENT_REVISION_REASON_REQUIRED", file=sys.stderr)
-            return 2
-        try:
-            task = cp_load_task(harness_dir)
-            if task.get("state") in {"DONE", "CONVERGED"}:
-                cp_print("ALIGNMENT_REVISION_NOT_ALLOWED", file=sys.stderr)
-                return 1
-            if not document["freeze"]["frozen"] or not _cp().source_access.exists(sealed_path):
-                cp_print("ALIGNMENT_NOT_FROZEN", file=sys.stderr)
-                return 1
-            document.setdefault("revisions", []).append(
-                {
-                    "reason": reason,
-                    "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
-                    "previous_contract_hash": document["freeze"]["contract_hash"],
-                }
-            )
-            document["freeze"] = {
-                "frozen": False, "frozen_at": None, "contract_hash": None
-            }
-            _cp().quality_gate.validate_schema(document, "alignment.schema.json", path)
-            staged = _cp().transaction.stage(
-                harness_dir,
-                [
-                    _cp().transaction.StagedArtifact(
-                        "alignment.yaml", yaml.safe_dump(document, sort_keys=False).encode()
-                    )
-                ],
-            )
-            _cp().transaction.publish(
-                harness_dir,
-                staged,
-                replace_paths=frozenset({"alignment.yaml"}),
-                delete_paths=frozenset({"alignment-freeze.yaml"}),
-            )
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            cp_print(f"ALIGNMENT_REVISION_FAILED: {exc}", file=sys.stderr)
-            return 2
-        cp_print("ALIGNMENT_REVISED")
-        return 0
-    if command == "freeze":
-        sealed_path = harness_dir / "alignment-freeze.yaml"
-        if document["freeze"]["frozen"] or _cp().source_access.exists(sealed_path):
-            cp_print("ALIGNMENT_ALREADY_FROZEN", file=sys.stderr)
-            return 1
-        try:
-            import hashlib
-
-            from harness.context.freshness import capture, digest, require_fresh
-
-            def capture_freeze_inputs():
-                versions = capture(harness_dir)
-                # Context versions Decision membership/index, not every raw body.
-                versions['freeze_decision_records'] = {
-                    member.name: hashlib.sha256(_cp().source_access.read_regular_bytes_beneath(
-                        member.absolute(), harness_dir.absolute()
-                    )).hexdigest()
-                    for member in _cp().source_access.members(harness_dir / 'decisions', 'DEC-*.yaml')
-                }
-                return versions
-
-            before = capture_freeze_inputs()
-            original_alignment = _cp().source_access.read_regular_bytes_beneath(
-                path.absolute(), harness_dir.absolute()
-            )
-            if yaml.safe_load(original_alignment) != document:
-                raise _cp().alignment.AlignmentError("CONTEXT_STALE")
-            task = cp_load_task(harness_dir)
-            decisions = _cp().decision.load_decisions(harness_dir)
-            issues = _cp()._alignment_completeness_issues(harness_dir, task, document)
-            if issues:
-                _cp()._print_alignment_freeze_blocked(issues)
-                return 1
-            impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
-            facts = _cp()._architecture_freeze_facts(
-                harness_dir, task, require_existing_v2=False
-            )
-            document["freeze"] = {
-                "frozen": True,
-                "frozen_at": datetime.datetime.now(datetime.UTC).isoformat(),
-                "contract_hash": None,
-            }
-            document["freeze"]["contract_hash"] = _cp().alignment.contract_hash(document)
-            boundary_refs = _cp().current_boundary_refs(document, impact.get("impact", {}))
-            from harness._scope_replay import SCOPE_FILES, freeze_scope_facts
-
-            # These are untrusted candidate facts, not an authority verdict.
-            # Strict replay below must see the complete prospective freeze.
-            candidate_scope = None
-            if any(_cp().source_access.exists(harness_dir / name) for name in SCOPE_FILES):
-                scope_seal_path = harness_dir / 'test-scope-seal.yaml'
-                scope_seal = yaml.safe_load(_cp().source_access.read_text(scope_seal_path))
-                try:
-                    _cp().quality_gate.validate_schema(scope_seal, 'test-scope-seal.schema.json', scope_seal_path)
-                except _cp().quality_gate.InvalidHarnessState as exc:
-                    raise _cp().alignment.AlignmentError('ALIGNMENT_FREEZE_INVALID') from exc
-                candidate_scope = {
-                    'baseline_hash': scope_seal['baseline_hash'],
-                    'origin_decisions': scope_seal['origin_decisions'],
-                }
-            record = _cp().alignment.freeze_record(
-                document,
-                decisions=decisions,
-                boundary_refs=boundary_refs,
-                architecture_mode=facts.mode,
-                architecture_fingerprint=facts.fingerprint,
-                declared_modules=facts.declared_modules,
-                test_scope=candidate_scope,
-            )
-            _cp().quality_gate.validate_schema(record, "alignment-freeze.schema.json", sealed_path)
-            artifacts = (
-                _cp().transaction.StagedArtifact("alignment.yaml", yaml.safe_dump(document, sort_keys=False).encode()),
-                _cp().transaction.StagedArtifact("alignment-freeze.yaml", yaml.safe_dump(record, sort_keys=False).encode()),
-            )
-            expected = {**before, 'files': dict(before['files']),
-                        'declared_files': dict(before['declared_files'])}
-            for artifact in artifacts:
-                version = 'sha256:' + hashlib.sha256(artifact.content).hexdigest()
-                expected['files'][artifact.relative_path] = version
-                reference = f'{harness_dir.name}/{artifact.relative_path}'
-                if reference in expected['declared_files']:
-                    expected['declared_files'][reference] = version
-            expected['control_plane_hash'] = digest(expected['files'])
-
-            def validate_candidate():
-                # Own active journal is expected here; no ordinary re-admission.
-                for _ in range(2):
-                    require_fresh(expected, capture_freeze_inputs())
-                    if freeze_scope_facts(harness_dir) != candidate_scope:
-                        raise _cp().alignment.AlignmentError('ALIGNMENT_FREEZE_INVALID')
-
-            staged = _cp().transaction.stage(harness_dir, list(artifacts))
-            require_fresh(before, capture_freeze_inputs())
-            _cp().transaction.publish(
-                harness_dir, staged, replace_paths=frozenset({"alignment.yaml"}),
-                expected_sources={'alignment.yaml': original_alignment, 'alignment-freeze.yaml': None},
-                expected_artifacts=artifacts, after_publish=validate_candidate, durable=True,
-            )
-        except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError, KeyError, TypeError) as exc:
-            cp_print(f"ALIGNMENT_FREEZE_INVALID: {exc}", file=sys.stderr)
-            return 2
-        except yaml.YAMLError:
-            # Parser diagnostics can contain the rejected source payload.
-            cp_print("ALIGNMENT_FREEZE_INVALID", file=sys.stderr)
-            return 2
-        except OSError as exc:
-            cp_print(f"ALIGNMENT_FREEZE_FAILED: {exc}", file=sys.stderr)
-            return 2
-        cp_print("ALIGNMENT_FROZEN")
-        return 0
-    if command == "status":
-        if not document["freeze"]["frozen"]:
-            cp_print("Alignment: BLOCKED")
-            cp_print("Freeze: UNFROZEN")
-            return 0
-        try:
-            issues = _cp()._read_only_alignment_readiness(
-                harness_dir, cp_load_task(harness_dir), document
-            )
-        except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
-            frozen_hash = document["freeze"].get("contract_hash")
-            if (
-                frozen_hash and frozen_hash != _cp().alignment.contract_hash(document)
-            ) or str(exc) == "CONTRACT_CHANGED":
-                _cp()._print_authority_halt("CONTRACT_CHANGED")
-            cp_print("Alignment: BLOCKED")
-            cp_print(str(exc), file=sys.stderr)
-            return 1
-        if issues:
-            cp_print("Alignment: BLOCKED")
-            _cp()._print_alignment_blocked(issues)
-            return 1
-        cp_print("Alignment: READY")
-        cp_print("Freeze: FROZEN")
-        return 0
-    if command == "diff":
-        if not document["freeze"]["frozen"]:
-            cp_print("ALIGNMENT_UNFROZEN", file=sys.stderr)
-            return 1
-        try:
-            decisions = _cp().decision.load_decisions(harness_dir)
-            impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
-            issues = _cp().alignment.sealed_freeze_drift(
-                harness_dir,
-                document,
-                decisions=decisions,
-                boundary_refs=_cp().current_boundary_refs(document, impact.get("impact", {})),
-                bootstrap_legacy_off=False,
-                architecture_facts=_cp()._architecture_freeze_facts(
-                    harness_dir, cp_load_task(harness_dir), require_existing_v2=True
-                ) if _cp()._architecture_mode(harness_dir) == "required" else _cp().alignment.ArchitectureFreezeFacts("off", None, ()),
-            )
-        except _cp().alignment.AlignmentError as exc:
-            stored = document["freeze"].get("contract_hash")
-            if (
-                stored and stored != _cp().alignment.contract_hash(document)
-            ) or str(exc) == "CONTRACT_CHANGED":
-                _cp()._print_authority_halt("CONTRACT_CHANGED")
-                return 1
-            cp_print(str(exc), file=sys.stderr)
-            return 1
-        except (_cp().decision.DecisionError, ValueError) as exc:
-            cp_print(str(exc), file=sys.stderr)
-            return 1
-        current = _cp().alignment.contract_hash(document)
-        cp_print(f"Frozen: {document['freeze']['contract_hash']}")
-        cp_print(f"Current: {current}")
-        if issues:
-            _cp()._print_alignment_blocked(issues)
-            return 1
-        return 0
     task = cp_load_task(harness_dir)
+    requirements = yaml.safe_load(_cp().source_access.read_text(harness_dir / "requirements.yaml"))
+    records = requirements.get("requirements", [])
+    acs = [
+        {"id": f"AC-{index:03d}", "description": record["statement"], "requirement_ids": [record["id"]]}
+        for index, record in enumerate(records, 1)
+    ]
+    document = {
+        "version": 1, "task_id": task["task"]["id"],
+        "goal": {"summary": task["task"]["title"] or "Alignment draft"},
+        "scope": {"in": ["task contract"], "out": ["unspecified"]},
+        "non_goals": [], "boundaries": [], "constraints": [], "assumptions": [],
+        "acceptance_criteria": acs, "implementation_surfaces": [], "verification": [],
+        "decision_ids": [], "interface_contract_ids": [], "open_questions": [],
+        "open_decisions": [], "open_loops": [],
+        "freeze": {"frozen": False, "frozen_at": None, "contract_hash": None},
+    }
+    _cp().transaction.atomic_write(path, yaml.safe_dump(document, sort_keys=False).encode())
+    cp_print("ALIGNMENT_DRAFT_CREATED")
+    return 0
+
+
+def _cmd_align_revise(
+    harness_dir: Path, path: Path, document: dict, reason: str | None
+) -> int:
+    sealed_path = harness_dir / "alignment-freeze.yaml"
+    if not reason or not reason.strip():
+        cp_print("ALIGNMENT_REVISION_REASON_REQUIRED", file=sys.stderr)
+        return 2
+    try:
+        task = cp_load_task(harness_dir)
+        if task.get("state") in {"DONE", "CONVERGED"}:
+            cp_print("ALIGNMENT_REVISION_NOT_ALLOWED", file=sys.stderr)
+            return 1
+        if not document["freeze"]["frozen"] or not _cp().source_access.exists(sealed_path):
+            cp_print("ALIGNMENT_NOT_FROZEN", file=sys.stderr)
+            return 1
+        document.setdefault("revisions", []).append(
+            {
+                "reason": reason,
+                "timestamp": datetime.datetime.now(datetime.UTC).isoformat(),
+                "previous_contract_hash": document["freeze"]["contract_hash"],
+            }
+        )
+        document["freeze"] = {
+            "frozen": False, "frozen_at": None, "contract_hash": None
+        }
+        _cp().quality_gate.validate_schema(document, "alignment.schema.json", path)
+        staged = _cp().transaction.stage(
+            harness_dir,
+            [
+                _cp().transaction.StagedArtifact(
+                    "alignment.yaml", yaml.safe_dump(document, sort_keys=False).encode()
+                )
+            ],
+        )
+        _cp().transaction.publish(
+            harness_dir,
+            staged,
+            replace_paths=frozenset({"alignment.yaml"}),
+            delete_paths=frozenset({"alignment-freeze.yaml"}),
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        cp_print(f"ALIGNMENT_REVISION_FAILED: {exc}", file=sys.stderr)
+        return 2
+    cp_print("ALIGNMENT_REVISED")
+    return 0
+
+
+def _capture_freeze_inputs(harness_dir: Path) -> dict:
+    import hashlib
+
+    from harness.context.freshness import capture
+
+    versions = capture(harness_dir)
+    # Context versions Decision membership/index, not every raw body.
+    versions['freeze_decision_records'] = {
+        member.name: hashlib.sha256(_cp().source_access.read_regular_bytes_beneath(
+            member.absolute(), harness_dir.absolute()
+        )).hexdigest()
+        for member in _cp().source_access.members(harness_dir / 'decisions', 'DEC-*.yaml')
+    }
+    return versions
+
+
+def _candidate_freeze_scope(harness_dir: Path) -> dict | None:
+    from harness._scope_replay import SCOPE_FILES
+
+    if not any(_cp().source_access.exists(harness_dir / name) for name in SCOPE_FILES):
+        return None
+    scope_seal_path = harness_dir / 'test-scope-seal.yaml'
+    scope_seal = yaml.safe_load(_cp().source_access.read_text(scope_seal_path))
+    try:
+        _cp().quality_gate.validate_schema(scope_seal, 'test-scope-seal.schema.json', scope_seal_path)
+    except _cp().quality_gate.InvalidHarnessState as exc:
+        raise _cp().alignment.AlignmentError('ALIGNMENT_FREEZE_INVALID') from exc
+    return {
+        'baseline_hash': scope_seal['baseline_hash'],
+        'origin_decisions': scope_seal['origin_decisions'],
+    }
+
+
+def _cmd_align_freeze(harness_dir: Path, path: Path, document: dict) -> int:
+    sealed_path = harness_dir / "alignment-freeze.yaml"
+    if document["freeze"]["frozen"] or _cp().source_access.exists(sealed_path):
+        cp_print("ALIGNMENT_ALREADY_FROZEN", file=sys.stderr)
+        return 1
+    try:
+        import hashlib
+
+        from harness._scope_replay import freeze_scope_facts
+        from harness.context.freshness import digest, require_fresh
+
+        before = _capture_freeze_inputs(harness_dir)
+        original_alignment = _cp().source_access.read_regular_bytes_beneath(
+            path.absolute(), harness_dir.absolute()
+        )
+        if yaml.safe_load(original_alignment) != document:
+            raise _cp().alignment.AlignmentError("CONTEXT_STALE")
+        task = cp_load_task(harness_dir)
+        decisions = _cp().decision.load_decisions(harness_dir)
+        issues = _cp()._alignment_completeness_issues(harness_dir, task, document)
+        if issues:
+            _cp()._print_alignment_freeze_blocked(issues)
+            return 1
+        impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
+        facts = _cp()._architecture_freeze_facts(
+            harness_dir, task, require_existing_v2=False
+        )
+        document["freeze"] = {
+            "frozen": True,
+            "frozen_at": datetime.datetime.now(datetime.UTC).isoformat(),
+            "contract_hash": None,
+        }
+        document["freeze"]["contract_hash"] = _cp().alignment.contract_hash(document)
+        boundary_refs = _cp().current_boundary_refs(document, impact.get("impact", {}))
+        # These are untrusted candidate facts, not an authority verdict.
+        # Strict replay below must see the complete prospective freeze.
+        candidate_scope = _candidate_freeze_scope(harness_dir)
+        record = _cp().alignment.freeze_record(
+            document,
+            decisions=decisions,
+            boundary_refs=boundary_refs,
+            architecture_mode=facts.mode,
+            architecture_fingerprint=facts.fingerprint,
+            declared_modules=facts.declared_modules,
+            test_scope=candidate_scope,
+        )
+        _cp().quality_gate.validate_schema(record, "alignment-freeze.schema.json", sealed_path)
+        artifacts = (
+            _cp().transaction.StagedArtifact("alignment.yaml", yaml.safe_dump(document, sort_keys=False).encode()),
+            _cp().transaction.StagedArtifact("alignment-freeze.yaml", yaml.safe_dump(record, sort_keys=False).encode()),
+        )
+        expected = {**before, 'files': dict(before['files']),
+                    'declared_files': dict(before['declared_files'])}
+        for artifact in artifacts:
+            version = 'sha256:' + hashlib.sha256(artifact.content).hexdigest()
+            expected['files'][artifact.relative_path] = version
+            reference = f'{harness_dir.name}/{artifact.relative_path}'
+            if reference in expected['declared_files']:
+                expected['declared_files'][reference] = version
+        expected['control_plane_hash'] = digest(expected['files'])
+
+        def validate_candidate():
+            # Own active journal is expected here; no ordinary re-admission.
+            for _ in range(2):
+                require_fresh(expected, _capture_freeze_inputs(harness_dir))
+                if freeze_scope_facts(harness_dir) != candidate_scope:
+                    raise _cp().alignment.AlignmentError('ALIGNMENT_FREEZE_INVALID')
+
+        staged = _cp().transaction.stage(harness_dir, list(artifacts))
+        require_fresh(before, _capture_freeze_inputs(harness_dir))
+        _cp().transaction.publish(
+            harness_dir, staged, replace_paths=frozenset({"alignment.yaml"}),
+            expected_sources={'alignment.yaml': original_alignment, 'alignment-freeze.yaml': None},
+            expected_artifacts=artifacts, after_publish=validate_candidate, durable=True,
+        )
+    except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError, KeyError, TypeError) as exc:
+        cp_print(f"ALIGNMENT_FREEZE_INVALID: {exc}", file=sys.stderr)
+        return 2
+    except yaml.YAMLError:
+        # Parser diagnostics can contain the rejected source payload.
+        cp_print("ALIGNMENT_FREEZE_INVALID", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        cp_print(f"ALIGNMENT_FREEZE_FAILED: {exc}", file=sys.stderr)
+        return 2
+    cp_print("ALIGNMENT_FROZEN")
+    return 0
+
+
+def _cmd_align_status(harness_dir: Path, document: dict) -> int:
+    if not document["freeze"]["frozen"]:
+        cp_print("Alignment: BLOCKED")
+        cp_print("Freeze: UNFROZEN")
+        return 0
     try:
         issues = _cp()._read_only_alignment_readiness(
-            harness_dir, task, document
+            harness_dir, cp_load_task(harness_dir), document
         )
+    except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
+        frozen_hash = document["freeze"].get("contract_hash")
+        if (
+            frozen_hash and frozen_hash != _cp().alignment.contract_hash(document)
+        ) or str(exc) == "CONTRACT_CHANGED":
+            _cp()._print_authority_halt("CONTRACT_CHANGED")
+        cp_print("Alignment: BLOCKED")
+        cp_print(str(exc), file=sys.stderr)
+        return 1
+    if issues:
+        cp_print("Alignment: BLOCKED")
+        _cp()._print_alignment_blocked(issues)
+        return 1
+    cp_print("Alignment: READY")
+    cp_print("Freeze: FROZEN")
+    return 0
+
+
+def _cmd_align_diff(harness_dir: Path, document: dict) -> int:
+    if not document["freeze"]["frozen"]:
+        cp_print("ALIGNMENT_UNFROZEN", file=sys.stderr)
+        return 1
+    try:
+        decisions = _cp().decision.load_decisions(harness_dir)
+        impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
+        issues = _cp().alignment.sealed_freeze_drift(
+            harness_dir,
+            document,
+            decisions=decisions,
+            boundary_refs=_cp().current_boundary_refs(document, impact.get("impact", {})),
+            bootstrap_legacy_off=False,
+            architecture_facts=_cp()._architecture_freeze_facts(
+                harness_dir, cp_load_task(harness_dir), require_existing_v2=True
+            ) if _cp()._architecture_mode(harness_dir) == "required" else _cp().alignment.ArchitectureFreezeFacts("off", None, ()),
+        )
+    except _cp().alignment.AlignmentError as exc:
+        stored = document["freeze"].get("contract_hash")
+        if (
+            stored and stored != _cp().alignment.contract_hash(document)
+        ) or str(exc) == "CONTRACT_CHANGED":
+            _cp()._print_authority_halt("CONTRACT_CHANGED")
+            return 1
+        cp_print(str(exc), file=sys.stderr)
+        return 1
+    except (_cp().decision.DecisionError, ValueError) as exc:
+        cp_print(str(exc), file=sys.stderr)
+        return 1
+    current = _cp().alignment.contract_hash(document)
+    cp_print(f"Frozen: {document['freeze']['contract_hash']}")
+    cp_print(f"Current: {current}")
+    if issues:
+        _cp()._print_alignment_blocked(issues)
+        return 1
+    return 0
+
+
+def _cmd_align_check(harness_dir: Path, document: dict) -> int:
+    task = cp_load_task(harness_dir)
+    try:
+        issues = _cp()._read_only_alignment_readiness(harness_dir, task, document)
     except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
         code = str(exc)
         frozen_hash = document["freeze"].get("contract_hash")
@@ -502,6 +513,29 @@ def cmd_align(command: str, *, reason: str | None = None) -> int:
         return 1
     cp_print("ALIGNMENT_READY")
     return 0
+
+
+@_publication_entry
+def cmd_align(command: str, *, reason: str | None = None) -> int:
+    """Bootstrap or inspect one Alignment artifact without workflow changes."""
+    harness_dir = cp_harness_root()
+    path = harness_dir / "alignment.yaml"
+    if command == "init":
+        return _cmd_align_init(harness_dir, path)
+    try:
+        document = _cp().alignment.load_alignment(harness_dir)
+    except _cp().alignment.AlignmentError as exc:
+        cp_print(str(exc), file=sys.stderr)
+        return 1
+    if command == "revise":
+        return _cmd_align_revise(harness_dir, path, document, reason)
+    if command == "freeze":
+        return _cmd_align_freeze(harness_dir, path, document)
+    if command == "status":
+        return _cmd_align_status(harness_dir, document)
+    if command == "diff":
+        return _cmd_align_diff(harness_dir, document)
+    return _cmd_align_check(harness_dir, document)
 
 
 def _decision_document(args) -> dict:

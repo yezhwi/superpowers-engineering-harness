@@ -9,8 +9,8 @@ from pathlib import Path, PureWindowsPath
 
 from . import source_access
 from .collect_evidence import command_covers_test, record_covers_test
+from .context import integrity as _context_integrity
 from .context.freshness import capture, contained_path, file_version, require_fresh
-from .context.integrity import _load_stable
 from .context.model import ContextBuildError
 from .evidence_validator import EvidenceStatus, project_evidence
 from .telemetry_lock import telemetry_lock
@@ -26,7 +26,7 @@ def diagnostic_sources(harness_dir: Path):
         before = capture(root)
         if not source_access.exists(root / 'decisions/index.yaml') and source_access.members(root / 'decisions', 'DEC-*.yaml'):
             raise ContextBuildError('INVALID_HARNESS_STATE', 'decision index missing; explicit reindex required')
-        source = _load_stable(root, before)
+        source = _context_integrity.load_stable_context(root, before)
         proposed_versions = {}
         yield source, before, proposed_versions
         _require_no_pending_publications(root)

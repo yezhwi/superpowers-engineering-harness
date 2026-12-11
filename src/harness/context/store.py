@@ -36,6 +36,11 @@ def _paths(harness_dir: Path) -> dict[str, Path]:
     return paths
 
 
+def context_paths(harness_dir: Path) -> dict[str, Path]:
+    """Public internal seam resolving and validating Context bundle member paths."""
+    return _paths(harness_dir)
+
+
 def _require_task(harness_dir: Path) -> None:
     if not (harness_dir / "current-task.yaml").is_file():
         raise ContextBuildError("INVALID_HARNESS_STATE", "missing current-task.yaml")

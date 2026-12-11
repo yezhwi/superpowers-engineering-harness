@@ -525,6 +525,10 @@ class DirectoryOperation:
     repo_root: Path
     operation_id: str
 
+    def load_state(self, stack):
+        """Public internal seam loading descriptor and replay state for this operation."""
+        return self._load(stack)
+
     def _load(self, stack):
         require_publication_lock(self.repo_root / ".harness")
         if not re.fullmatch("[0-9a-f]{32}", self.operation_id):

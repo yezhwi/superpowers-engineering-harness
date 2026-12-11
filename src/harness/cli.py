@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Sized
 from pathlib import Path
 
 from harness.cli_parser import (
@@ -23,6 +24,7 @@ from harness.cli_parser import (
     parse_evidence_plan_args,
     validate_and_normalize_cli_args,
 )
+from harness.diagnostics import emit_debug, is_debug_enabled
 from harness.repository import RepositoryNotFoundError, find_git_root
 
 _VALID_EVIDENCE_TYPES = VALID_EVIDENCE_TYPES
@@ -126,11 +128,11 @@ def _storage_output(value):
 def _storage_partial_report(plan, error):
     """Report only a matching durable descriptor; never recover or guess ownership."""
     from .storage.journal import DirectoryOperation, managed_resources
-    from .storage.migration import _require_plan
+    from .storage.migration import require_migration_plan
     try:
-        _require_plan(plan)
+        require_migration_plan(plan)
         with managed_resources() as resources:
-            _, path, _, document, _, state, frames = DirectoryOperation(Path.cwd(), plan['operation_id'])._load(resources)
+            _, path, _, document, _, state, frames = DirectoryOperation(Path.cwd(), plan['operation_id']).load_state(resources)
             if document['plan'] != plan:
                 return
             value = {'error': error.code, 'operation_id': plan['operation_id'], 'phase': state.phase,
@@ -752,15 +754,33 @@ def _review_batches(path: Path) -> int:
 def main(argv=None) -> int:
     """Run CLI without leaking its repository-root CWD into caller process."""
     original_dir = Path.cwd()
+    if is_debug_enabled():
+        argc = (
+            len(sys.argv) - 1
+            if argv is None
+            else (len(argv) if isinstance(argv, Sized) else None)
+        )
+        emit_debug("cli.dispatch", argc=argc)
+    exit_code: int | None = None
     try:
-        return _main(argv)
+        exit_code = _main(argv)
+        return exit_code
     except OSError as exc:
         if str(exc).startswith("STORE_"):
             print(str(exc), file=sys.stderr)
+            exit_code = 2
             return 2
         raise
     finally:
-        os.chdir(original_dir)
+        try:
+            os.chdir(original_dir)
+        except OSError as exc:
+            emit_debug(
+                "cli.cwd_restore_failed",
+                errno=exc.errno,
+                error_type=type(exc).__name__,
+            )
+        emit_debug("cli.exit", exit_code=exit_code)
 
 
 if __name__ == "__main__":

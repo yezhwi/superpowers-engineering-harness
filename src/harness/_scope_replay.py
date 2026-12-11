@@ -12,8 +12,8 @@ from jsonschema import ValidationError
 
 from . import source_access, transaction
 from .blockers import GateBlocker, is_user_authority_blocker
+from .context import integrity as _context_integrity
 from .context.freshness import capture, contained_path, digest
-from .context.integrity import _load_stable
 from .context.model import ContextBuildError
 from .evidence_plan import inspect_declared_test
 from .schema_resources import validate_resource
@@ -277,7 +277,7 @@ def add_required_test(harness_dir: Path, test: str) -> None:
         recover_pending_publications(root)
         before = _snapshot(root)
         _task, impact, _baseline, audit, seal = load_scope(root)
-        source = _load_stable(root, {key: value for key, value in before.items() if key != 'scope_sources'})
+        source = _context_integrity.load_stable_context(root, {key: value for key, value in before.items() if key != 'scope_sources'})
         for blocker in source.gate.blockers:
             if is_user_authority_blocker(blocker.code):
                 raise TestScopeError(blocker.code)
@@ -694,7 +694,7 @@ def apply_reconciliation(harness_dir: Path, proposal: dict) -> dict:
         recover_pending_publications(root)
         before = _snapshot(root)
         payloads, versions, _changes, events, _audit, _seal_doc = _prepare_reconciliation(root, proposal)
-        source = _load_stable(root, {key: value for key, value in before.items() if key != 'scope_sources'})
+        source = _context_integrity.load_stable_context(root, {key: value for key, value in before.items() if key != 'scope_sources'})
         for blocker in source.gate.blockers:
             if is_user_authority_blocker(blocker.code) and not (
                     blocker.code == UNAUDITED and events and events[0]['operation'] == 'RETIRE'):
@@ -735,7 +735,7 @@ def migrate_test_scope(harness_dir: Path, proposal: dict) -> dict:
         proven = historical[-1]['after_tests'] if historical else original
         if set(impact['impact']['required_tests']) - set(proven):
             raise TestScopeError(UNAUTHORIZED)  # Current extras cannot self-certify historical provenance.
-        source = _load_stable(root, {key: value for key, value in before.items() if key != 'scope_sources'})
+        source = _context_integrity.load_stable_context(root, {key: value for key, value in before.items() if key != 'scope_sources'})
         for blocker in source.gate.blockers:
             if is_user_authority_blocker(blocker.code) and blocker.code != INVALID:
                 raise TestScopeError(blocker.code)

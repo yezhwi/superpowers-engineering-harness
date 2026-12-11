@@ -1286,3 +1286,241 @@ def test_shared_conftest_fixture_and_src_tests_ruff_ci_enforcement():
             check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_remaining_high_cc_functions_decomposed_below_25():
+    from harness.context.dependency_closure import assert_trusted_closure
+
+    targets = [
+        "src/harness/commands/lifecycle_transitions.py",
+        "src/harness/commands/alignment_contracts.py",
+        "src/harness/context/source.py",
+    ]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--isolated",
+            "--ignore-noqa",
+            "--target-version",
+            "py311",
+            "--select",
+            "C901",
+            "--config",
+            "lint.mccabe.max-complexity=25",
+            *targets,
+        ],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert_trusted_closure(REPO / "src" / "harness")
+
+
+def test_edge_private_seams_cli_cwd_resilience_and_harness_debug_diagnostics(
+    tmp_path, monkeypatch, capsys
+):
+    import ast
+    import importlib
+    import logging
+
+    from harness import _scope_replay, cli, evidence_plan
+    from harness.context import dependency_closure, integrity, store
+    from harness.storage import journal, migration
+
+    src_root = REPO / "src" / "harness"
+    diag_path = src_root / "diagnostics.py"
+    assert diag_path.is_file(), "src/harness/diagnostics.py must exist"
+    assert "diagnostics.py" in migration.reader_identity()["modules"]
+    assert "diagnostics" not in (
+        dependency_closure.ALLOWED
+        | set(dependency_closure.ADAPTERS)
+        | dependency_closure.ENTRIES
+    )
+
+    # Layer 0 check: diagnostics.py must import stdlib modules only (zero harness/third-party)
+    diag_tree = ast.parse(diag_path.read_text(encoding="utf-8"), filename=str(diag_path))
+    for node in ast.walk(diag_tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root_mod = alias.name.split(".", 1)[0]
+                assert root_mod in sys.stdlib_module_names, f"non-stdlib import: {alias.name}"
+                assert root_mod != "harness", f"upward import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            root_mod = mod.split(".", 1)[0]
+            assert node.level == 0 and root_mod in sys.stdlib_module_names, (
+                f"non-stdlib import: level={node.level} mod={mod}"
+            )
+            assert root_mod != "harness", f"upward import: {mod}"
+
+    diagnostics = importlib.import_module("harness.diagnostics")
+
+    # Quiet by default when HARNESS_DEBUG is unset (including non-sequence iterator argv)
+    monkeypatch.delenv("HARNESS_DEBUG", raising=False)
+    assert diagnostics.is_debug_enabled() is False
+    diagnostics.emit_debug("test.quiet", key="value")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+    assert cli.main(iter(["explain", "PLAN_STALE"])) == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+
+    # Opt-in structured single-line JSONL to stderr when HARNESS_DEBUG=1
+    monkeypatch.setenv("HARNESS_DEBUG", "1")
+    assert diagnostics.is_debug_enabled() is True
+    diagnostics.emit_debug("test.event", code="OK", count=2)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    lines = [line for line in captured.err.splitlines() if line.strip()]
+    assert len(lines) == 1
+    payload = json.loads(lines[0])
+    assert payload["event"] == "test.event"
+    assert payload["level"] == "DEBUG"
+    assert payload["code"] == "OK"
+    assert payload["count"] == 2
+    assert "ts" in payload
+
+    # Bounded fallback caps even oversized or non-str event names (<= 4096 chars)
+    diagnostics.emit_debug("E" * 5000, payload="X" * 1000)
+    oversized_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(oversized_lines) == 1
+    assert len(oversized_lines[0]) <= 4096
+    assert json.loads(oversized_lines[0])["truncated"] is True
+    diagnostics.emit_debug(object(), payload="X" * 5000)
+    non_str_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(non_str_lines) == 1
+    assert len(non_str_lines[0]) <= 4096
+    assert json.loads(non_str_lines[0])["truncated"] is True
+
+    # Unicode line separators stay escaped so every JSONL record is strictly one line
+    diagnostics.emit_debug("test.sep", msg="a\u2028b\u2029c\x85d")
+    sep_lines = capsys.readouterr().err.splitlines()
+    assert len(sep_lines) == 1
+    assert json.loads(sep_lines[0])["msg"] == "a\u2028b\u2029c\x85d"
+
+    # Immune to host stdlib logging.disable(...) configuration
+    logging.disable(logging.CRITICAL)
+    try:
+        diagnostics.emit_debug("test.logging_disabled", ok=True)
+    finally:
+        logging.disable(logging.NOTSET)
+    disabled_lines = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(disabled_lines) == 1
+    assert json.loads(disabled_lines[0])["event"] == "test.logging_disabled"
+
+    # Never raises if stderr is None, lacks flush(), or fails with BrokenPipeError
+    class BrokenStream:
+        def write(self, _data: str) -> int:
+            raise BrokenPipeError("broken stderr")
+
+        def flush(self) -> None:
+            raise BrokenPipeError("broken flush")
+
+    class WriteOnlyStream:
+        def __init__(self) -> None:
+            self.chunks: list[str] = []
+
+        def write(self, data: str) -> int:
+            self.chunks.append(data)
+            return len(data)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "stderr", None)
+        diagnostics.emit_debug("test.none_stderr", ok=True)
+        assert cli.main(iter(["explain", "PLAN_STALE"])) == 0
+    capsys.readouterr()
+    with monkeypatch.context() as mp:
+        sink = WriteOnlyStream()
+        mp.setattr(sys, "stderr", sink)
+        diagnostics.emit_debug("test.write_only", ok=True)
+        assert len(sink.chunks) == 1
+        assert json.loads(sink.chunks[0])["event"] == "test.write_only"
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "stderr", BrokenStream())
+        diagnostics.emit_debug("test.broken_stream", ok=True)
+
+    # Repo-wide AST guard: zero cross-module private seam imports or attribute accesses
+    seam_owners = {
+        "_require_plan": "storage/migration.py",
+        "_load_stable": "context/integrity.py",
+        "_project_context": "context/integrity.py",
+    }
+    for py_path in sorted(src_root.rglob("*.py")):
+        rel = py_path.relative_to(src_root).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=rel)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                imported = {a.name for a in node.names}
+                for sym, owner in seam_owners.items():
+                    if rel != owner:
+                        assert sym not in imported, f"{rel}:{node.lineno} imports {sym}"
+                mod = node.module or ""
+                if rel != "context/store.py" and mod.endswith("store"):
+                    assert "_paths" not in imported, f"{rel}:{node.lineno} imports {mod}._paths"
+            elif isinstance(node, ast.Attribute):
+                owner = seam_owners.get(node.attr)
+                if owner is not None and rel != owner:
+                    raise AssertionError(f"{rel}:{node.lineno} accesses private seam .{node.attr}")
+                if rel == "cli.py" and node.attr == "_load":
+                    raise AssertionError(f"cli.py:{node.lineno} must use DirectoryOperation.load_state")
+                if (
+                    rel != "context/store.py"
+                    and node.attr == "_paths"
+                    and isinstance(node.value, ast.Name)
+                    and "store" in node.value.id
+                ):
+                    raise AssertionError(f"{rel}:{node.lineno} accesses {node.value.id}._paths")
+
+    # Dynamic monkeypatch alias parity on all new public internal seams + live callers
+    calls: list[str] = []
+    monkeypatch.setattr(migration, "_require_plan", lambda plan: calls.append(f"plan:{plan}"))
+    migration.require_migration_plan("P")
+    monkeypatch.setattr(integrity, "_load_stable", lambda *a, **kw: (calls.append("stable") or "S"))
+    assert integrity.load_stable_context(tmp_path, {}) == "S"
+    monkeypatch.setattr(integrity, "_project_context", lambda *a, **kw: (calls.append("project") or {"ok": True}))
+    assert integrity.project_context(tmp_path, None, {}, mode="full") == {"ok": True}
+    monkeypatch.setattr(store, "_paths", lambda root: (calls.append(f"paths:{root.name}") or {}))
+    assert store.context_paths(tmp_path) == {}
+    op = journal.DirectoryOperation(tmp_path, "0" * 32)
+    monkeypatch.setattr(
+        journal.DirectoryOperation,
+        "_load",
+        lambda _self, stack: (calls.append(f"op_load:{stack}") or "LOADED"),
+    )
+    assert op.load_state("STACK") == "LOADED"
+    assert calls == ["plan:P", "stable", "project", f"paths:{tmp_path.name}", "op_load:STACK"]
+
+    # Caller modules must not statically bind load_stable_context at import time
+    assert "load_stable_context" not in vars(_scope_replay)
+    assert "load_stable_context" not in vars(evidence_plan)
+    with monkeypatch.context() as mp:
+        def sentinel(*_args, **_kwargs):
+            return "INTERCEPTED"
+
+        mp.setattr(integrity, "load_stable_context", sentinel)
+        assert _scope_replay._context_integrity.load_stable_context is sentinel
+        assert evidence_plan._context_integrity.load_stable_context is sentinel
+
+    # cli.main() survives deleted original_dir without raising OSError
+    ephemeral = tmp_path / "ephemeral-cwd"
+    ephemeral.mkdir()
+    monkeypatch.chdir(ephemeral)
+    monkeypatch.setenv("HARNESS_DEBUG", "1")
+
+    def fake_main(_argv):
+        os.chdir(tmp_path)
+        shutil.rmtree(ephemeral)
+        return 0
+
+    monkeypatch.setattr(cli, "_main", fake_main)
+    assert cli.main(["explain", "PLAN_STALE"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err_events = [json.loads(line)["event"] for line in captured.err.splitlines() if line.strip()]
+    assert "cli.cwd_restore_failed" in err_events

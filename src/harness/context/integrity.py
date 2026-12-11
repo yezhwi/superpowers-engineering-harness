@@ -332,6 +332,13 @@ def _load_stable(harness_dir: Path, before: dict, workspace=None) -> Authoritati
     return source
 
 
+def load_stable_context(
+    harness_dir: Path, before: dict, workspace=None
+) -> AuthoritativeContext:
+    """Public internal seam loading a freshness-verified authoritative Context."""
+    return _load_stable(harness_dir, before, workspace)
+
+
 @instrument('overhead', 'full_context_builds')
 def build_context(
     harness_dir: Path, *, mode: str = "full", selector: ContextSelector | None = None,
@@ -381,6 +388,18 @@ def _project_context(
     )
     document["context_hash"] = digest(document)
     return document
+
+
+def project_context(
+    harness_dir: Path,
+    source: AuthoritativeContext,
+    before: dict,
+    *,
+    mode: str,
+    selector: ContextSelector | None = None,
+) -> dict:
+    """Public internal seam for in-memory Context projection."""
+    return _project_context(harness_dir, source, before, mode=mode, selector=selector)
 
 
 @instrument('integrity_validate')

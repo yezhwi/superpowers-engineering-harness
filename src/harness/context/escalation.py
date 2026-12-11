@@ -143,7 +143,7 @@ class ExpansionBatch:
 def plan_automatic_expansions(
     validated_source: AuthoritativeContext, current_context: dict,
 ) -> ExpansionBatch:
-    from .integrity import _project_context
+    from .integrity import project_context
 
     source = deepcopy(validated_source)
     context = current_context
@@ -166,7 +166,7 @@ def plan_automatic_expansions(
         events = source.expansions + [event]
         active_expansions(source.task, {'expansions': events})
         source = replace(source, expansions=events)
-        context = _project_context(harness_dir, source, current_context['generated_from'], mode=context['mode'])
+        context = project_context(harness_dir, source, current_context['generated_from'], mode=context['mode'])
     versions = current_context['generated_from']
     return ExpansionBatch(task_id, deepcopy(versions), versions['files'].get('context/expansions.yaml'),
                           tuple(planned), len(planned), context['policy'])
@@ -320,12 +320,12 @@ def _publish_expansion_events(
 
     from harness import source_access
 
-    from .store import _paths
+    from .store import context_paths
 
     harness_dir = harness_dir.absolute()
     with telemetry_lock(harness_dir):
         transaction.recover_pending_publications(harness_dir)
-        _paths(harness_dir)
+        context_paths(harness_dir)
         task_path = harness_dir / 'current-task.yaml'
         log_path = harness_dir / 'context/expansions.yaml'
         staging_root = harness_dir / '.staging'
@@ -378,12 +378,12 @@ def _record_expansion(
     harness_dir: Path, trigger: str, reason: str, *, automatic: dict | None = None, mode: str = 'full',
 ) -> dict:
     from .integrity import build_context
-    from .store import _paths
+    from .store import context_paths
 
     harness_dir = harness_dir.absolute()
     with telemetry_lock(harness_dir):
         transaction.recover_pending_publications(harness_dir)
-        _paths(harness_dir)
+        context_paths(harness_dir)
         context = build_context(harness_dir, mode=mode)
         if automatic is not None:
             if automatic not in automatic_candidates(context):

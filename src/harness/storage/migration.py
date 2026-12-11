@@ -268,7 +268,7 @@ def reader_identity():
                  'commands/__init__.py', 'commands/_common.py', 'commands/alignment_contracts.py',
                  'commands/findings_contracts.py', 'commands/lifecycle_transitions.py', 'commands/plan_architecture.py',
                  'commands/reviews_evidence.py', 'commands/tasks_impact.py',
-                 'errors.py', 'init.py', 'templates.py', 'source_access.py', 'publication_core.py', 'publication_fs.py',
+                 'diagnostics.py', 'errors.py', 'init.py', 'templates.py', 'source_access.py', 'publication_core.py', 'publication_fs.py',
                  'transaction_recovery.py', 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'decision.py',
                  'schema_resources.py', 'workspace.py', 'git_query.py', 'cli.py', 'cli_parser.py',
                  'context/source.py', 'context/read_scope.py',
@@ -420,6 +420,11 @@ def _require_plan(plan):
             raise StorageError("STORE_PLAN_STALE")
     except (ValidationError, ValueError, TypeError, KeyError, RecursionError) as error:
         raise StorageError("STORE_PLAN_STALE") from error
+
+
+def require_migration_plan(plan):
+    """Public internal seam for storage plan schema and digest validation."""
+    return _require_plan(plan)
 
 
 def verify_authority(harness_root, plan, decision_id, maintenance):
