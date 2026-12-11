@@ -269,7 +269,7 @@ def reader_identity():
                  'commands/findings_contracts.py', 'commands/lifecycle_transitions.py', 'commands/plan_architecture.py',
                  'commands/reviews_evidence.py', 'commands/tasks_impact.py',
                  'diagnostics.py', 'errors.py', 'init.py', 'templates.py', 'source_access.py', 'publication_core.py', 'publication_fs.py',
-                 'transaction_recovery.py', 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'decision.py',
+                 'transaction_recovery.py', 'task_replacement.py', 'task_identity.py', 'task_prune.py', 'retention_prune.py', 'decision.py',
                  'schema_resources.py', 'workspace.py', 'git_query.py', 'cli.py', 'cli_parser.py',
                  'context/source.py', 'context/read_scope.py',
                  'context/freshness.py', 'context/integrity.py', 'tool_identity.py', 'preflight.py',

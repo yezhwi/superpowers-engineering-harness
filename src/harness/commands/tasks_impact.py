@@ -624,6 +624,38 @@ def cmd_task_prune(apply: bool = False, plan_id: str | None = None) -> int:
     return _cp()._render_task_prune_result(value)
 
 
+def render_retention_prune_refusal(reason: str) -> int:
+    """Render a zero-count refusal before repository-bound retention prune work begins."""
+    from harness import retention_prune
+
+    return retention_prune.render_refusal(reason, print_fn=cp_print)
+
+
+def cmd_retention_prune(
+    apply: bool = False,
+    plan_id: str | None = None,
+    keep: int = 3,
+) -> int:
+    """Render one bounded JSON result for manual `.publication-retained/` pruning."""
+    from harness import retention_prune
+
+    try:
+        value = (
+            retention_prune.apply(cp_harness_root(), plan_id or "", keep=keep)
+            if apply
+            else retention_prune.preview(cp_harness_root(), keep=keep)
+        )
+    except retention_prune.RetentionPruneError as exc:
+        value = retention_prune.result(
+            "", exc.code, retention_prune.empty_counts(), "refused", False, keep=keep
+        )
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        value = retention_prune.result(
+            "", "PRUNE_INPUT_INVALID", retention_prune.empty_counts(), "refused", False, keep=keep
+        )
+    return retention_prune.render_result(value, print_fn=cp_print)
+
+
 AUTHORIZATION_ACTIONS = (
     "commit",
     "push",

@@ -82,3 +82,38 @@ def test_bound_destructive_history_prune_is_refused(tmp_path):
     result = cli(repo, "task", "prune", "--apply", "--plan-id", "task-prune-plan/v1:" + "0" * 64)
     assert result.returncode != 0
     assert "STORE_" in result.stdout + result.stderr
+
+
+def test_bound_retention_prune_preview_and_apply_are_refused(tmp_path):
+    import json
+
+    repo = repository(tmp_path)
+    fixture_store(repo)
+    retained = repo / ".harness" / ".publication-retained"
+    retained.mkdir(parents=True, exist_ok=True)
+    slot = retained / f"task-replacement-{'1' * 32}" / "previous"
+    slot.mkdir(parents=True)
+    marker = slot / "current-task.yaml"
+    marker.write_text("bound retained\n", encoding="utf-8")
+    before = identity(marker), marker.read_bytes()
+
+    preview_res = cli(repo, "retention", "prune")
+    assert preview_res.returncode == 2
+    preview_payload = json.loads(preview_res.stdout)
+    assert preview_payload["reason"] == "STORE_RETENTION_PRUNE_UNSUPPORTED"
+    assert preview_payload["mutation_started"] is False
+
+    apply_res = cli(
+        repo,
+        "retention",
+        "prune",
+        "--apply",
+        "--plan-id",
+        "retention-prune-plan/v1:" + "0" * 64,
+    )
+    assert apply_res.returncode == 2
+    apply_payload = json.loads(apply_res.stdout)
+    assert apply_payload["reason"] == "STORE_RETENTION_PRUNE_UNSUPPORTED"
+    assert apply_payload["mutation_started"] is False
+    assert (identity(marker), marker.read_bytes()) == before
+

@@ -366,3 +366,109 @@ def test_native_new_retention_failure_keeps_original_at_backup(tmp_path, monkeyp
     backup = harness.with_name("..harness.backup")
     assert identity(backup / relative) == before
     assert yaml.safe_load((harness / "current-task.yaml").read_text())["task"]["id"] == "TASK-005"
+
+
+def test_sequential_replacements_flatten_retained_slots_and_emit_advisory(tmp_path, capsys):
+    harness = bare_harness(tmp_path)
+    probe, fifo = probe_tree(harness, "acceptance-probes")
+    relative = fifo.relative_to(probe)
+    original_fifo = identity(fifo)
+
+    advisories: list[str] = []
+    for index in range(1, 13):
+        staged = task_replacement.replacement_workspace(harness, new_task=True)
+        (staged / "current-task.yaml").write_text(f"task {index}\n", encoding="utf-8")
+        task_replacement._publish_replacement(harness, staged)
+        err = capsys.readouterr().err
+        if "RETENTION_ADVISORY:" in err:
+            advisories.append(err)
+
+    retained = harness / ".publication-retained"
+    top_slots = sorted(retained.glob("task-replacement-*"))
+    assert len(top_slots) == 12
+    for slot in top_slots:
+        nested_ret = slot / "previous" / ".publication-retained"
+        if nested_ret.exists():
+            assert not list(nested_ret.glob("task-replacement-*")), f"nested slot left in {slot}"
+
+    probe_matches = list(retained.glob("task-replacement-*/previous/acceptance-probes"))
+    assert len(probe_matches) == 1
+    assert identity(probe_matches[0] / relative) == original_fifo
+    assert len(advisories) == 3  # fires at counts 10, 11, 12
+
+
+def test_preexisting_nested_replacement_chain_is_flattened_on_next_publish(tmp_path):
+    harness = bare_harness(tmp_path)
+    deep = (
+        harness
+        / ".publication-retained"
+        / f"task-replacement-{'a' * 32}"
+        / "previous"
+        / ".publication-retained"
+        / f"task-replacement-{'b' * 32}"
+        / "previous"
+        / ".publication-retained"
+        / f"task-replacement-{'c' * 32}"
+        / "previous"
+    )
+    deep.mkdir(parents=True)
+    probe, fifo = probe_tree(deep, "acceptance-probes")
+    relative = fifo.relative_to(probe)
+    original_fifo = identity(fifo)
+
+    staged = task_replacement.replacement_workspace(harness, new_task=True)
+    (staged / "current-task.yaml").write_text("flattened\n", encoding="utf-8")
+    task_replacement._publish_replacement(harness, staged)
+
+    retained = harness / ".publication-retained"
+    top_names = {p.name for p in retained.glob("task-replacement-*")}
+    assert len(top_names) == 4
+    assert {f"task-replacement-{ch * 32}" for ch in ("a", "b", "c")} < top_names
+    assert identity(retained / f"task-replacement-{'c' * 32}" / "previous" / "acceptance-probes" / relative) == original_fifo
+    for slot in retained.glob("task-replacement-*"):
+        nested = slot / "previous" / ".publication-retained"
+        if nested.exists():
+            assert not list(nested.glob("task-replacement-*"))
+
+
+def test_flatten_error_never_fails_committed_replacement(tmp_path, monkeypatch):
+    harness = bare_harness(tmp_path)
+    staged = task_replacement.replacement_workspace(harness, new_task=True)
+    (staged / "current-task.yaml").write_text("after\n", encoding="utf-8")
+
+    def boom(*_args, **_kwargs):
+        raise OSError("injected hoist failure")
+
+    monkeypatch.setattr(task_replacement, "_flatten_nested_retained", boom)
+    task_replacement._publish_replacement(harness, staged)
+    assert (harness / "current-task.yaml").read_text(encoding="utf-8") == "after\n"
+    assert (retained_root(harness) / "current-task.yaml").read_text(encoding="utf-8") == "old task\n"
+
+
+def test_advisory_with_none_or_broken_stderr_never_leaks_stdout_or_fails_replacement(
+    tmp_path, monkeypatch, capsys
+):
+    import sys
+
+    harness = bare_harness(tmp_path)
+    retained = harness / ".publication-retained"
+    retained.mkdir(parents=True, exist_ok=True)
+    for i in range(10):
+        (retained / f"task-replacement-{i:032x}" / "previous").mkdir(parents=True)
+
+    staged = task_replacement.replacement_workspace(harness, new_task=True)
+    (staged / "current-task.yaml").write_text("none stderr\n", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "stderr", None)
+        task_replacement._publish_replacement(harness, staged)
+    assert capsys.readouterr().out == ""
+    assert (harness / "current-task.yaml").read_text(encoding="utf-8") == "none stderr\n"
+
+    staged2 = task_replacement.replacement_workspace(harness, new_task=True)
+    (staged2 / "current-task.yaml").write_text("object stderr\n", encoding="utf-8")
+    with monkeypatch.context() as mp:
+        mp.setattr(sys, "stderr", object())
+        task_replacement._publish_replacement(harness, staged2)
+    assert (harness / "current-task.yaml").read_text(encoding="utf-8") == "object stderr\n"
+
+

@@ -217,6 +217,13 @@ def _add_storage_and_core_subparsers(sub) -> None:
         "recover", help="recover one recorded directory operation"
     )
     storage_recover.add_argument("operation_id")
+    p_retention = sub.add_parser(
+        "retention", help="inspect and safely prune legacy .publication-retained slots"
+    )
+    retention_sub = p_retention.add_subparsers(dest="retention_command", required=True)
+    retention_sub.add_parser(
+        "prune", help="preview or apply plan-bound legacy .publication-retained cleanup"
+    )
     p_explain = sub.add_parser(
         "explain", help="explain a diagnostic code and safe next step"
     )

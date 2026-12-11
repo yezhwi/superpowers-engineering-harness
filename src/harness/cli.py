@@ -177,9 +177,18 @@ def _storage_migrate(args):
 class _PruneArgumentParser(argparse.ArgumentParser):
     """Keep rejected prune tokens outside the public diagnostic boundary."""
 
+    def __init__(self, *args, refusal_fn=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._refusal_fn = refusal_fn
+
     def error(self, message: str) -> None:
         del message
-        raise SystemExit(_controlplane().render_task_prune_refusal("INVALID_ARGUMENTS"))
+        refuse = (
+            self._refusal_fn
+            if self._refusal_fn is not None
+            else _controlplane().render_task_prune_refusal
+        )
+        raise SystemExit(refuse("INVALID_ARGUMENTS"))
 
 
 def _task_prune(argv: list[str]) -> int:
@@ -199,6 +208,28 @@ def _task_prune(argv: list[str]) -> int:
     with telemetry_lock(Path(".harness")):
         require_layout_admission(Path(".harness"))
         return _controlplane().cmd_task_prune(args.apply, args.plan_id)
+
+
+def _retention_prune(argv: list[str]) -> int:
+    parser = _PruneArgumentParser(
+        prog="harness retention prune",
+        refusal_fn=lambda reason: _controlplane().render_retention_prune_refusal(reason),
+    )
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--plan-id")
+    parser.add_argument("--keep", type=int, default=3)
+    args = parser.parse_args(argv)
+    if (
+        args.apply != (args.plan_id is not None)
+        or (args.plan_id is not None and not args.plan_id)
+        or args.keep < 0
+    ):
+        parser.error("invalid retention prune arguments")
+    try:
+        os.chdir(find_git_root(Path.cwd()))
+    except (RepositoryNotFoundError, OSError):
+        return _controlplane().render_retention_prune_refusal("REPOSITORY_NOT_FOUND")
+    return _controlplane().cmd_retention_prune(args.apply, args.plan_id, args.keep)
 
 
 def _render(result) -> str:
@@ -583,6 +614,8 @@ def _main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:2] == ["task", "prune"]:
         return _task_prune(argv[2:])
+    if argv[:2] == ["retention", "prune"]:
+        return _retention_prune(argv[2:])
     if argv[:2] == ["evidence", "plan"]:
         return _run_evidence_plan(argv[2:])
 

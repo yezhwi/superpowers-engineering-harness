@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import sys
 import tempfile
-from contextlib import suppress
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -15,6 +15,12 @@ from uuid import uuid4
 import yaml
 
 from harness import source_access, transaction
+from harness.diagnostics import emit_debug
+from harness.publication_core import DIR_OPEN_FLAGS
+
+_TASK_REPLACEMENT_SLOT = re.compile(r"^task-replacement-[0-9a-f]{32}$")
+RETENTION_ADVISORY_SLOT_THRESHOLD = 10
+RETENTION_ADVISORY_ENTRY_THRESHOLD = 50
 
 
 def trusted_architecture_mode(
@@ -193,6 +199,127 @@ def publish_replacement(harness_dir: Path, staged: Path) -> None:
         _publish_replacement(harness_dir, staged)
 
 
+def _write_stderr_line(message: str) -> None:
+    """Write one diagnostic line strictly to sys.stderr; never leak to stdout or raise."""
+    stream = sys.stderr
+    if stream is None:
+        return
+    try:
+        write = getattr(stream, "write", None)
+        if callable(write):
+            write(message + "\n")
+    except (OSError, UnicodeError, ValueError, TypeError):
+        pass
+
+
+def _hoist_slots_from_previous(
+    retained_fd: int, prev_fd: int, expected_dev: int
+) -> list[str]:
+    """Hoist nested task-replacement-<32hex> dirs from prev_fd/.publication-retained."""
+    from . import publication_fs as fs
+
+    try:
+        nested_fd = os.open(".publication-retained", DIR_OPEN_FLAGS, dir_fd=prev_fd)
+    except OSError:
+        return []
+    hoisted: list[str] = []
+    remaining_other = False
+    try:
+        if os.fstat(nested_fd).st_dev != expected_dev:
+            return []
+        candidates: list[str] = []
+        with os.scandir(nested_fd) as entries:
+            for entry in entries:
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    remaining_other = True
+                    continue
+                if (
+                    stat.S_ISDIR(info.st_mode)
+                    and info.st_dev == expected_dev
+                    and _TASK_REPLACEMENT_SLOT.fullmatch(entry.name)
+                ):
+                    candidates.append(entry.name)
+                else:
+                    remaining_other = True
+        for name in sorted(candidates):
+            try:
+                fs.move_noreplace(nested_fd, name, retained_fd, name)
+                hoisted.append(name)
+            except OSError as exc:
+                remaining_other = True
+                emit_debug(
+                    "task_replacement.flatten_skipped",
+                    slot=name,
+                    errno=exc.errno,
+                    error_type=type(exc).__name__,
+                )
+        if hoisted:
+            fs.sync_directory(nested_fd)
+            fs.sync_directory(retained_fd)
+    finally:
+        os.close(nested_fd)
+    if hoisted and not remaining_other:
+        try:
+            os.rmdir(".publication-retained", dir_fd=prev_fd)
+            fs.sync_directory(prev_fd)
+        except OSError:
+            pass
+    return hoisted
+
+
+def _flatten_nested_retained(retained_fd: int, slot_name: str) -> None:
+    """Iteratively hoist nested task-replacement slots to depth 1 via dir_fd."""
+    expected_dev = os.fstat(retained_fd).st_dev
+    pending = [slot_name]
+    visited: set[str] = set()
+    while pending:
+        current = pending.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        try:
+            slot_fd = os.open(current, DIR_OPEN_FLAGS, dir_fd=retained_fd)
+        except OSError:
+            continue
+        try:
+            if os.fstat(slot_fd).st_dev != expected_dev:
+                continue
+            try:
+                prev_fd = os.open("previous", DIR_OPEN_FLAGS, dir_fd=slot_fd)
+            except OSError:
+                continue
+            try:
+                if os.fstat(prev_fd).st_dev != expected_dev:
+                    continue
+                hoisted = _hoist_slots_from_previous(retained_fd, prev_fd, expected_dev)
+            finally:
+                os.close(prev_fd)
+        finally:
+            os.close(slot_fd)
+        pending.extend(name for name in hoisted if name not in visited)
+
+
+def _emit_retention_advisory(retained_fd: int) -> None:
+    """Emit a non-blocking stderr advisory when retained entries exceed threshold."""
+    total_entries = 0
+    slot_count = 0
+    with os.scandir(retained_fd) as entries:
+        for entry in entries:
+            total_entries += 1
+            if _TASK_REPLACEMENT_SLOT.fullmatch(entry.name):
+                slot_count += 1
+    if (
+        slot_count >= RETENTION_ADVISORY_SLOT_THRESHOLD
+        or total_entries >= RETENTION_ADVISORY_ENTRY_THRESHOLD
+    ):
+        _write_stderr_line(
+            f"RETENTION_ADVISORY: .publication-retained has {total_entries} entries "
+            f"({slot_count} task-replacement slots); run 'harness retention prune' to preview cleanup"
+        )
+
+
 def _retain_replaced_harness(harness_dir: Path, backup: Path) -> None:
     """Move old tree intact into private retention; never copy/unlink originals."""
     from . import publication_fs as fs
@@ -215,12 +342,23 @@ def _retain_replaced_harness(harness_dir: Path, backup: Path) -> None:
         fs.move_noreplace(parent, backup.name, slot, 'previous')
         fs.sync_directory(slot)
         fs.sync_directory(parent)
-        # Reporting retained objects is subordinate to the completed move.
-        with suppress(BaseException):
-            print(
-                f'TASK_REPLACEMENT_RETAINED: .publication-retained/{identifier}/previous',
-                file=sys.stderr,
+        # Post-commit flattening and advisories are subordinate to the completed move.
+        try:
+            _flatten_nested_retained(retained, identifier)
+        except OSError as exc:
+            emit_debug(
+                "task_replacement.flatten_failed",
+                slot=identifier,
+                errno=exc.errno,
+                error_type=type(exc).__name__,
             )
+        _write_stderr_line(
+            f'TASK_REPLACEMENT_RETAINED: .publication-retained/{identifier}/previous'
+        )
+        try:
+            _emit_retention_advisory(retained)
+        except OSError:
+            pass
     except BaseException:
         failed = True
         raise

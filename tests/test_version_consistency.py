@@ -1524,3 +1524,24 @@ def test_edge_private_seams_cli_cwd_resilience_and_harness_debug_diagnostics(
     assert captured.out == ""
     err_events = [json.loads(line)["event"] for line in captured.err.splitlines() if line.strip()]
     assert "cli.cwd_restore_failed" in err_events
+
+
+def test_retention_prune_registered_in_reader_identity_and_controlplane_monkeypatchable(
+    monkeypatch,
+):
+    from harness import cli, controlplane
+    from harness.storage import migration
+
+    assert "retention_prune.py" in migration.reader_identity()["modules"]
+    assert "cmd_retention_prune" in controlplane.__all__
+    assert "render_retention_prune_refusal" in controlplane.__all__
+
+    recorded: list[tuple[bool, str | None, int]] = []
+    monkeypatch.setattr(
+        controlplane,
+        "cmd_retention_prune",
+        lambda apply=False, plan_id=None, keep=3: (recorded.append((apply, plan_id, keep)) or 0),
+    )
+    assert cli.main(["retention", "prune", "--keep", "1"]) == 0
+    assert recorded == [(False, None, 1)]
+
