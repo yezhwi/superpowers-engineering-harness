@@ -261,7 +261,7 @@ def cmd_task_escalate(level: str, reason: str) -> int:
     completed = False
     try:
         with cp_publication_admission(cp_harness_root()):
-            result = _cmd_task_escalate_locked(level, reason)
+            result = _cp()._cmd_task_escalate_locked(level, reason)
             completed = True
     except _cp().PublicationAdmissionError as exc:
         cp_print(str(exc), file=sys.stderr)

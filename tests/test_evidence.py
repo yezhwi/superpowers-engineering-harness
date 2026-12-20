@@ -445,16 +445,13 @@ def test_collect_timeout_records_deterministic_failed_evidence():
 def test_collect_timeout_normalizes_byte_output_and_records_detail(monkeypatch):
     from harness.collect_evidence import _collect, _TrustedLocalCommand
 
-    original_run = subprocess.run
+    def timeout(command, *, timeout):
+        assert (command, timeout) == ("ignored", 2)
+        raise subprocess.TimeoutExpired(
+            command, timeout, output=b"bad\xff", stderr=b"err\xff"
+        )
 
-    def timeout(command, *args, **kwargs):
-        if command == "ignored":
-            raise subprocess.TimeoutExpired(
-                "command", 2, output=b"bad\xff", stderr=b"err\xff"
-            )
-        return original_run(command, *args, **kwargs)
-
-    monkeypatch.setattr("harness.collect_evidence.subprocess.run", timeout)
+    monkeypatch.setattr("harness.collect_evidence.execution_capture.run_command", timeout)
     evidence = _collect("build", _TrustedLocalCommand("ignored"), timeout_seconds=2)
 
     assert evidence["stdout_tail"] == "bad�"
@@ -585,7 +582,8 @@ def test_collect_outside_git_repo_invalid_state(tmp_path, monkeypatch):
         capture_output=True,
         text=True,
         cwd=tmp_path,
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path)},
+        env={"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(tmp_path),
+             "PYTHONPATH": str(REPO / "src")},
     )
     assert result.returncode == 2
     assert "INVALID_HARNESS_STATE" in result.stderr

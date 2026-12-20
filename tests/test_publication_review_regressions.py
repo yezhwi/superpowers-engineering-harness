@@ -219,6 +219,7 @@ def test_task_turnover_preserves_retained_original_inode(harness, entry):
         os.pwrite(held, b"before turnover", 0)
         assert paths[0].read_bytes() == b"before turnover", "healthy held-FD retention control"
         assert target.read_bytes() == b"new canonical"
+        canonical = target.stat()
         assert not list((harness / ".transactions").iterdir())
         code = (controlplane.cmd_task_new("TASK-029", "private retention fixture") if entry == "new"
                 else controlplane.cmd_task_recover("TASK-029", "private retention fixture", "fixture stale task"))
@@ -227,6 +228,10 @@ def test_task_turnover_preserves_retained_original_inode(harness, entry):
             assert current["task"]["id"] == "TASK-029"
             assert current["state"] == "CREATED"
             assert assess_test_scope_retirements(harness) == []
+            # Unknown files stay in the old root, never in the new task.
+            assert not target.exists()
+            (previous,) = (harness / ".publication-retained").glob("task-replacement-*/previous")
+            target = previous / target.name
         else:
             # Explicit fail-closed refusal is allowed, but must not lose originals.
             assert code == 2 and current["task"]["id"] == "TASK-028"
@@ -234,6 +239,7 @@ def test_task_turnover_preserves_retained_original_inode(harness, entry):
         paths = original_paths()
         assert paths and os.fstat(held).st_nlink >= 1, (entry, code, "original inode unlinked by turnover", os.fstat(held).st_nlink)
         assert any(p.read_bytes() == b"after turnover!" for p in paths)
+        assert os.path.samestat(canonical, target.stat())
         assert target.read_bytes() == b"new canonical"
     finally:
         os.close(held)
@@ -585,18 +591,21 @@ def test_retention_cleanup_preserves_primary_or_reports_error(harness, monkeypat
     original.write_bytes(b"retained bytes")
     inode = original.stat().st_ino
     move, close = fs.move_noreplace, os.close
-    armed = [False]
+    slot_fd = None
 
-    def move_fault(*args):
-        armed[0] = True
+    def move_fault(src_fd, src, dst_fd, dst):
+        nonlocal slot_fd
+        # Flattening opens and closes its own descriptors before owner cleanup.
+        slot_fd = dst_fd
         if body_fails:
             raise OSError("fixture retention primary")
-        return move(*args)
+        return move(src_fd, src, dst_fd, dst)
 
     def close_fault(fd):
+        nonlocal slot_fd
         close(fd)
-        if armed[0]:
-            armed[0] = False
+        if fd == slot_fd:
+            slot_fd = None
             raise OSError("fixture retention cleanup")
 
     with telemetry_lock(harness), monkeypatch.context() as fault:
@@ -604,6 +613,7 @@ def test_retention_cleanup_preserves_primary_or_reports_error(harness, monkeypat
         fault.setattr(os, "close", close_fault)
         with pytest.raises(OSError, match="fixture retention primary" if body_fails else "fixture retention cleanup"):
             _retain_replaced_harness(harness, backup)
+    assert slot_fd is None
     kept = [p for p in harness.parent.rglob("*") if p.is_file() and p.stat().st_ino == inode]
     assert len(kept) == 1 and kept[0].read_bytes() == b"retained bytes"
 

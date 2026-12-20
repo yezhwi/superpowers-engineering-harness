@@ -88,7 +88,8 @@ def select_retirement(root, expected, current, removed):
     impact_hash = 'sha256:' + hashlib.sha256((root / 'impact.yaml').read_bytes()).hexdigest()
     retirements = [{'test': test, 'reason_code': 'REPLACED_DECLARED_COVERAGE', 'replacement_tests': [current[0]]}
                    for test in removed]
-    value = decision_proposal(topic='explicit retired historical coverage', recommendation='local')
+    # Each retirement covers a different obligation; both grants remain active.
+    value = decision_proposal(topic=f'Retire historical coverage for {removed[0]}', recommendation='local')
     value['constraints'] = ['PRESERVE_OBLIGATIONS', 'PRESERVE_RISK', 'NO_EXECUTION', 'NO_RELEASE']
     value['scope'] = [f'.harness/{name}' for name in ('impact.yaml', 'requirements.yaml', SCOPE_FILES[1], SCOPE_FILES[2])]
     value['options'][0]['test_scope_authorization'] = {

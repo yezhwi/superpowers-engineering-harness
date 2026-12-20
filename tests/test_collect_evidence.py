@@ -519,19 +519,20 @@ def test_collector_owner_teardown_reports_real_commit_state(tmp_path, monkeypatc
     root, _, _ = collector_fixture(tmp_path, monkeypatch)
     before = tree_bytes(root)
     original = fcntl.flock
-    releases = []
+    receipt_path = root / 'evidence/build.json'
+    assert not receipt_path.exists()
 
     def teardown(fd, operation):
         result = original(fd, operation)
-        if operation == fcntl.LOCK_UN:
-            releases.append(fd)
-            if len(releases) == (1 if phase == 'preflight' else 2):
-                raise OSError('TEST_COLLECTOR_TEARDOWN_FAILURE')
+        # Workspace snapshots also release this lock before persistence.
+        if operation == fcntl.LOCK_UN and (phase == 'preflight' or receipt_path.exists()):
+            raise OSError('TEST_COLLECTOR_TEARDOWN_FAILURE')
         return result
 
     monkeypatch.setattr(fcntl, 'flock', teardown)
     assert evidence_module.main(['--type', 'build', '--command', 'printf once']) == 2
     output = capsys.readouterr()
+    assert 'TEST_COLLECTOR_TEARDOWN_FAILURE' in output.err
     if phase == 'preflight':
         assert tree_bytes(root) == before
         assert 'evidence written:' not in output.out

@@ -183,7 +183,7 @@ Layer 3 (CLI & control-plane command routing)
 
 `tests/dependency_closure.py` checks reviewed Context dependencies and direct I/O during testing. It is not shipped in the wheel. Runtime read restrictions remain in `context/read_scope.py` and `source_access.py`.
 
-Most control-plane command handlers under `src/harness/commands/` resolve `.harness` through `controlplane.harness_root()` and look up shared collaborators dynamically via `controlplane`. Commands call functions defined in their own module directly, except for two compatibility hooks: `_cmd_task_classify_locked` and `_verify_record`. Re-exports remain callable, but replacing them on `controlplane` does not intercept direct calls. The lifecycle guards consume `architecture_freeze_facts` from `commands.alignment_contracts` and use the returned mode for legacy bootstrap. Each check resolves the mode once.
+Most control-plane command handlers under `src/harness/commands/` resolve `.harness` through `controlplane.harness_root()` and look up shared collaborators dynamically via `controlplane`. Commands call functions defined in their own module directly, except for three compatibility hooks: `_cmd_task_classify_locked`, `_cmd_task_escalate_locked`, and `_verify_record`. Re-exports remain callable, but replacing them on `controlplane` does not intercept direct calls. The lifecycle guards consume `architecture_freeze_facts` from `commands.alignment_contracts` and use the returned mode for legacy bootstrap. Each check resolves the mode once.
 
 `task new` and `task recover` enforce separate state and reason checks before sharing the replacement path. Only recovery writes `recovery.yaml` in legacy archives. Bound stores use their own turnover protocol, never legacy copying on failure.
 

@@ -82,6 +82,20 @@ def _manifest(source: AuthoritativeContext, versions: dict, control: dict, worki
     return {"candidate_boundary": "declared-control-artifacts", "sources": sources}
 
 
+def _fragment_count(value: object, fragment: str) -> int:
+    if isinstance(value, dict):
+        count = int(value.get("id") == fragment)
+        children = value.values()
+    elif isinstance(value, list):
+        count = 0
+        children = value
+    else:
+        return 0
+    for child in children:
+        count += _fragment_count(child, fragment)
+    return count
+
+
 def resolve_reference(repo_root: Path, reference: dict) -> None:
     """Check file bytes and optional unique record-id fragment; no fuzzy match."""
     ref = reference.get("ref")
@@ -106,20 +120,7 @@ def resolve_reference(repo_root: Path, reference: dict) -> None:
             if not fragment or source_access.is_dir(path):
                 raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "invalid fragment")
             value = yaml.safe_load(source_access.read_text(path))
-            matches = []
-
-            def walk(item):
-                if isinstance(item, dict):
-                    if item.get("id") == fragment:
-                        matches.append(item)
-                    for child in item.values():
-                        walk(child)
-                elif isinstance(item, list):
-                    for child in item:
-                        walk(child)
-
-            walk(value)
-            if len(matches) != 1:
+            if _fragment_count(value, fragment) != 1:
                 raise ContextBuildError(
                     "CONTEXT_REFERENCE_BROKEN", f"fragment not unique: {fragment}"
                 )
@@ -147,20 +148,7 @@ def _resolve_storage_reference(repo_root: Path, reference: dict) -> None:
             fragment = reference["ref"].partition("#")[2]
             if fragment and not fragment.startswith("sha256:"):
                 value = yaml.safe_load(source_access.read_archive_handle(handle))
-                matches = []
-
-                def walk(item):
-                    if isinstance(item, dict):
-                        if item.get("id") == fragment:
-                            matches.append(item)
-                        for child in item.values():
-                            walk(child)
-                    elif isinstance(item, list):
-                        for child in item:
-                            walk(child)
-
-                walk(value)
-                if len(matches) != 1:
+                if _fragment_count(value, fragment) != 1:
                     raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "archive fragment not unique")
     except (StorageError, OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
         raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "cannot resolve archive reference") from error

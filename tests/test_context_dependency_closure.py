@@ -24,11 +24,16 @@ def test_batch_helper_is_checked_and_only_named_storage_boundaries_are_adapters(
 
 
 @pytest.mark.parametrize("entry", ["quality_gate", "finding_closure"])
-def test_new_storage_helper_still_requires_explicit_review(tmp_path, entry):
+@pytest.mark.parametrize("statement", [
+    "from .storage.unreviewed import read",
+    "from .storage import unreviewed as helper",
+    "from harness.storage import unreviewed",
+])
+def test_new_storage_helper_still_requires_explicit_review(tmp_path, entry, statement):
     root = tmp_path / "harness"
     (root / "storage").mkdir(parents=True)
     (root / "storage" / "unreviewed.py").write_text("def read(): return True\n")
-    (root / (entry + ".py")).write_text("from .storage.unreviewed import read\n")
+    (root / (entry + ".py")).write_text(statement + "\n")
     with pytest.raises(AssertionError, match="DEPENDENCY_CLOSURE_UNDECLARED"):
         assert_trusted_closure(root, entries={entry})
 
@@ -45,7 +50,7 @@ def test_checked_batch_helper_cannot_use_direct_io(tmp_path, operation):
         assert_trusted_closure(root, entries={"finding_closure"})
 
 
-@pytest.mark.parametrize("module", ["plan_reconciliation", "plan_automation", "architecture_gate"])
+@pytest.mark.parametrize("module", ["plan_reconciliation", "plan_automation", "architecture_gate", "alignment"])
 def test_domain_module_is_reviewed_code_not_adapter(module):
     assert module in ALLOWED
     assert module not in ADAPTERS
@@ -63,16 +68,11 @@ def test_quality_gate_closure_accepts_plan_automation_source_access():
     assert_trusted_closure(ROOT / "src/harness", entries={"quality_gate"})
 
 
-def test_gate_closure_does_not_import_cli_projection_modules():
-    root = ROOT / "src/harness"
-    gate_imports = _imports(ast.parse((root / "quality_gate.py").read_text()), "quality_gate")
-    reconciliation_imports = _imports(
-        ast.parse((root / "plan_reconciliation.py").read_text()),
-        "plan_reconciliation",
-    )
-
-    assert "plan_markdown" not in gate_imports | reconciliation_imports
-    assert "plan_reporting" not in gate_imports | reconciliation_imports
+@pytest.mark.parametrize("module", ["quality_gate", "plan_reconciliation", "context.source", "alignment"])
+def test_readers_do_not_import_cli_projections_or_publication_journal(module):
+    path = ROOT / "src/harness" / (module.replace(".", "/") + ".py")
+    imports = _imports(ast.parse(path.read_text(encoding="utf-8")), module)
+    assert not {"plan_markdown", "plan_reporting", "publication_journal"} & imports
 
 
 def test_source_access_guarded_evidence_reads_are_accepted(tmp_path):
@@ -108,12 +108,17 @@ def test_unguarded_evidence_reads_are_rejected(tmp_path, operation):
         )
 
 
-def test_unknown_helper_import_is_rejected(tmp_path):
+@pytest.mark.parametrize("statement", [
+    "from .accidental_config import is_enabled",
+    "from . import accidental_config",
+    "from harness import accidental_config",
+    "from harness import source_access, accidental_config as config",
+    "import harness.accidental_config as config",
+])
+def test_unknown_helper_import_is_rejected(tmp_path, statement):
     root = tmp_path / "harness"
     root.mkdir()
-    (root / "quality_gate.py").write_text(
-        "from .accidental_config import is_enabled\nis_enabled()\n"
-    )
+    (root / "quality_gate.py").write_text(statement + "\n")
     (root / "accidental_config.py").write_text(
         "from pathlib import Path\ndef is_enabled(): return Path('x').exists()\n"
     )
@@ -130,6 +135,27 @@ def test_trusted_gate_direct_metadata_is_rejected(query, tmp_path):
     )
     with pytest.raises(AssertionError, match="DIRECT_IO"):
         assert_trusted_closure(root, entries={"quality_gate"}, allowed={"quality_gate"})
+
+
+@pytest.mark.parametrize("statement, helper", [
+    ("from . import helper as local", "context.helper"),
+    ("from .. import helper as parent", "helper"),
+    ("from harness.context import helper", "context.helper"),
+])
+def test_package_import_follows_declared_helper_to_direct_io(tmp_path, statement, helper):
+    root = tmp_path / "harness"
+    (root / "context").mkdir(parents=True)
+    (root / "context/source.py").write_text(statement + "\n")
+    (root / (helper.replace(".", "/") + ".py")).write_text("def read(p): return p.read_text()\n")
+    with pytest.raises(AssertionError, match=f"DIRECT_IO: {helper}:"):
+        assert_trusted_closure(root, entries={"context.source"}, allowed={helper}, adapters={})
+
+
+def test_named_import_does_not_pull_in_unrelated_sibling(tmp_path):
+    (tmp_path / "quality_gate.py").write_text("from harness.alignment import check\n")
+    (tmp_path / "alignment.py").write_text("def check(): pass\n")
+    (tmp_path / "check.py").write_text("def read(p): return p.read_bytes()\n")
+    assert_trusted_closure(tmp_path, entries={"quality_gate"}, allowed={"alignment"}, adapters={})
 
 
 def test_declared_helper_with_direct_io_is_rejected(tmp_path):
@@ -175,3 +201,4 @@ def test_proof_maintenance_and_plan_v3_modules_are_reviewed_code_not_adapters():
     assert reviewed <= ALLOWED
     assert not (reviewed & set(ADAPTERS))
     assert "publication_owned_directory" in ADAPTERS
+    assert "publication_journal" in ADAPTERS

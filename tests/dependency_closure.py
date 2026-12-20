@@ -6,6 +6,7 @@ and require a reason; this is not a runtime sandbox or dynamic-import proof.
 """
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 FORBIDDEN = {
@@ -36,6 +37,7 @@ ENTRIES = {
     "risk_boundaries",
 }
 ALLOWED = ENTRIES | {
+    "alignment",
     "architecture",
     "architecture_gate",
     "architecture_store",
@@ -91,6 +93,7 @@ ADAPTERS = {
     "transaction_recovery": "publication recovery admission adapter",
     "publication_core": "shared descriptor-pinned POSIX publication primitives; never invoked by read-only Context/Gate",
     "publication_owned_directory": "v4 owned-directory publication writes; never invoked by read-only Context/Gate",
+    "publication_journal": "descriptor-pinned Plan file publication and recovery, not projection reads",
     "_scope_replay": "test-scope provenance read and publication adapter",
     "telemetry_lock": "process lock adapter",
     "context.escalation": "projection uses pure policy readers; expansion publication is outside read scope",
@@ -109,23 +112,19 @@ def _module_path(root: Path, name: str) -> Path | None:
 
 
 def _imports(tree: ast.AST, module: str) -> set[str]:
+    """Collect local module candidates without importing the inspected code."""
     result = set()
-    package = module.split(".")[:-1]
+    package = f"harness.{module}".rpartition(".")[0]
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = package[: len(package) - node.level + 1] + (
-                    node.module or ""
-                ).split(".")
-                if base and base != [""]:
-                    result.add(".".join(part for part in base if part))
-            elif node.module and node.module.startswith("harness"):
-                result.add(node.module.removeprefix("harness."))
+            base = resolve_name("." * node.level + (node.module or ""), package)
+            # In `from pkg import x`, x may be a submodule or a symbol.
+            # _module_path filters out symbols without a matching source file.
+            result.add(base)
+            result.update(f"{base}.{alias.name}" for alias in node.names if alias.name != "*")
         elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name.startswith("harness."):
-                    result.add(alias.name.removeprefix("harness."))
-    return result
+            result.update(alias.name for alias in node.names)
+    return {name.removeprefix("harness.") for name in result if name.startswith("harness.")}
 
 
 def _direct_io_lines(tree: ast.AST) -> list[int]:

@@ -101,6 +101,27 @@ def test_context_resolves_explicit_committed_origin_without_old_shell_path(tmp_p
     assert failure is None, f'committed logical archive reference refused: {failure}'
 
 
+@pytest.mark.parametrize('fragment, valid', [
+    ('REQ-001', True), ('REQ-002', False), ('REQ-003', False), ('digest', True),
+])
+def test_archive_fragment_requires_one_matching_record(tmp_path, fragment, valid):
+    from harness.context.integrity import resolve_reference
+    from harness.context.model import ContextBuildError
+
+    repo = repository(tmp_path)
+    fixture_store(repo)
+    _, _, reference = install_archive(
+        repo, content=b'requirements: [{id: REQ-003, cases: [{id: REQ-001}]}, {id: REQ-003}]\n',
+    )
+    reference['ref'] += '#' + (reference['sha256'] if fragment == 'digest' else fragment)
+    if valid:
+        resolve_reference(repo, reference)
+    else:
+        with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN') as exc:
+            resolve_reference(repo, reference)
+        assert 'archive fragment not unique' in str(exc.value.__cause__)
+
+
 def test_same_bytes_substituted_member_invalidates_saved_context(tmp_path):
     from harness.context.integrity import resolve_reference
     from harness.context.model import ContextBuildError

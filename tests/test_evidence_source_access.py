@@ -7,6 +7,7 @@ import hashlib
 import json
 
 import pytest
+from evidence_factory import synthetic_execution
 
 from harness import evidence_validator, quality_gate
 from harness.source_access import source_scope
@@ -20,6 +21,7 @@ def test_evidence_projection_observes_record_and_schema(tmp_path):
             "timestamp": "2026-01-01T00:00:00+00:00",
             "command": "true",
             "exit_code": 0,
+            "test_execution": synthetic_execution(),
             "commit": "a" * 40,
             "workspace_fingerprint": "sha256:" + "b" * 64,
             "workspace_fingerprint_after": "sha256:" + "b" * 64,

@@ -10,13 +10,13 @@ def encoded(value):
 
 
 def install_archive(repo, *, archive_id="b" * 32, generation_id="3" * 32,
-                    alias="TASK-7-snapshot", task_id="TASK-7", original_root=None):
+                    alias="TASK-7-snapshot", task_id="TASK-7", original_root=None,
+                    content=b"requirements: []\n"):
     store = repo / ".harness-store"
     origin = {"workspace_id": "2" * 32, "generation_id": generation_id,
               "original_workspace_root": str(original_root or repo)}
     obj = store / "history/archives" / archive_id
     obj.mkdir(mode=0o700)
-    content = b"requirements: []\n"
     member = obj / "requirements.yaml"
     member.write_bytes(content)
     task = obj / "current-task.yaml"

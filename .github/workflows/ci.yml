@@ -45,6 +45,7 @@ jobs:
         run: |
           python -B -m pytest -q -p no:cacheprovider \
             tests/test_version_consistency.py \
+            tests/test_context_dependency_closure.py \
             tests/test_remediation.py \
             tests/test_review_session.py \
             tests/test_verification_batch.py \
