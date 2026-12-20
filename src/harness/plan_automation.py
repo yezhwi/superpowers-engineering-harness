@@ -78,7 +78,28 @@ def select_unique_minimum_cover(
     if len(candidates) > _MAX_CANDIDATES or required_mask.bit_count() > _MAX_ATOMS:
         raise PlanAutomationError("PLAN_AUTO_LIMIT_EXCEEDED")
 
-    ordered = tuple(sorted(candidates, key=lambda candidate: candidate.ref))
+    covered = shared = 0
+    for mask in folded:
+        shared |= covered & mask
+        covered |= mask
+    if required_mask & ~covered:
+        raise PlanAutomationError("PLAN_PROOF_MISSING")
+
+    # A required atom with a single provider forces that receipt into every cover.
+    unique = required_mask & ~shared
+    forced = []
+    for candidate in candidates:
+        if candidate.coverage & unique:
+            forced.append(candidate.ref)
+            required_mask &= ~candidate.coverage
+    if not required_mask:
+        return tuple(sorted(forced))
+
+    # Do not fold again: distinct receipts can now cover the same remaining atoms.
+    ordered = sorted(
+        (candidate for candidate in candidates if candidate.coverage & required_mask),
+        key=lambda candidate: candidate.ref,
+    )
     for size in range(1, len(ordered) + 1):
         found: tuple[str, ...] | None = None
         for group in combinations(ordered, size):
@@ -87,10 +108,9 @@ def select_unique_minimum_cover(
                 coverage |= candidate.coverage
             if coverage & required_mask != required_mask:
                 continue
-            selected = tuple(candidate.ref for candidate in group)
             if found is not None:
                 raise PlanAutomationError("PLAN_AUTO_PROOF_AMBIGUOUS")
-            found = selected
+            found = tuple(sorted(forced + [candidate.ref for candidate in group]))
         if found is not None:
             return found
     raise PlanAutomationError("PLAN_PROOF_MISSING")

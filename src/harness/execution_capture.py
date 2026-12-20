@@ -2,12 +2,14 @@
 import json
 import os
 import re
+import selectors
 import shlex
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -16,6 +18,7 @@ from .execution_proof import FIELDS, runs
 from .publication_fs import unsupported_publication
 
 LIMIT = 16 * 1024 * 1024
+TAIL_CHARS = 4000
 _CLEANUP_SECONDS = 1.0
 
 
@@ -35,26 +38,84 @@ def _stop_command(process):
         process.wait(timeout=_CLEANUP_SECONDS)
 
 
-def run_command(command, *, timeout, env=None):
-    """Run trusted shell text on macOS; preserve primary failure after bounded cleanup."""
-    if sys.platform != "darwin":
-        raise unsupported_publication()
-    process = subprocess.Popen(
-        command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, env=env, start_new_session=True,
-    )
-    try:
+def _drain(process, timeout, report):
+    """Drain both pipes concurrently. Reports keep a prefix plus an overflow byte."""
+    deadline = time.monotonic() + timeout
+    stdout, stderr = bytearray(), bytearray()
+    with selectors.DefaultSelector() as pipes:
+        pipes.register(process.stdout, selectors.EVENT_READ, stdout)
+        pipes.register(process.stderr, selectors.EVENT_READ, stderr)
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
-        except BaseException:
-            with suppress(OSError, subprocess.TimeoutExpired):
-                _stop_command(process)
-            raise
-        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+            while pipes.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(process.args, timeout)
+                for key, _ in pipes.select(remaining):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        pipes.unregister(key.fd)
+                    elif report and key.data is stdout:
+                        stdout.extend(chunk[:LIMIT + 1 - len(stdout)])
+                    else:
+                        key.data.extend(chunk)
+                        # Up to four bytes per UTF-8 character; decode only once.
+                        del key.data[:-4 * TAIL_CHARS]
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as exc:
+            raise subprocess.TimeoutExpired(process.args, timeout, bytes(stdout), bytes(stderr)) from exc
+    return bytes(stdout), bytes(stderr)
+
+
+def _text_tail(raw):
+    return raw.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')[-TAIL_CHARS:]
+
+
+def _capture(process, timeout, *, report):
+    try:
+        stdout, stderr = _drain(process, timeout, report)
+    except BaseException:
+        with suppress(OSError, subprocess.TimeoutExpired):
+            _stop_command(process)
+        raise
     finally:
         for stream in (process.stdout, process.stderr):
             with suppress(OSError):
                 stream.close()
+    return subprocess.CompletedProcess(
+        process.args, process.returncode, stdout if report else _text_tail(stdout), _text_tail(stderr),
+    )
+
+
+def run_command(command: str, *, timeout, env=None):
+    """Run a trusted local shell command and retain bounded log tails."""
+    if sys.platform != "darwin":
+        raise unsupported_publication()
+    process = subprocess.Popen(
+        command, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=env, start_new_session=True,
+    )
+    return _capture(process, timeout, report=False)
+
+
+def run_reporter(argv: list[str], reporter: bytes, *, timeout):
+    """Send reporter code to an argv-based transport, never through a shell."""
+    if sys.platform != "darwin":
+        raise unsupported_publication()
+    stdin = tempfile.TemporaryFile()
+    try:
+        stdin.write(reporter)
+        stdin.seek(0)
+        process = subprocess.Popen(
+            argv, shell=False, stdin=stdin, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, start_new_session=True,
+        )
+        result = _capture(process, timeout, report=True)
+    except BaseException:
+        with suppress(OSError):
+            stdin.close()
+        raise
+    stdin.close()
+    return result
 
 
 def _node(node, root, repository):

@@ -515,6 +515,78 @@ def validate_plan_reconciliation(
     )
 
 
+def _disposition_blocker(message: str, *, source: str | None = None) -> GateBlocker:
+    return GateBlocker(
+        "PLAN_DISPOSITION_INVALID", "implementation", message,
+        source=source, recover_to="IMPLEMENTING",
+    )
+
+
+def _item_disposition_issue(
+    item: dict, record: dict, accepted_decisions: set[str], qualified_cases: dict,
+) -> str | None:
+    """The first invalid decision or reference takes precedence over proof checks."""
+    decision_id = record.get("decision_id")
+    if decision_id and decision_id not in accepted_decisions:
+        return f"decision is not accepted for current task: {decision_id}"
+    for reference in item.get("requirement_refs", []) + item.get("invariant_refs", []):
+        if reference not in qualified_cases:
+            return f"plan reference is absent: {reference}"
+    for reference in item.get("test_case_refs", []):
+        parent, case_id = reference.split("/", 1)
+        if case_id not in qualified_cases.get(parent, {}):
+            return f"qualified test case is absent from parent: {reference}"
+    status = record["status"]
+    if status in {"SKIPPED", "SUPERSEDED"} and not record.get("reason", "").strip():
+        return f"{status.lower()} item requires reason"
+    return None
+
+
+def _complete_item_blocker(
+    harness_dir: Path, item: dict, record: dict, *, qualified_cases: dict,
+    head: str, workspace: str, latest_proof_receipts: dict[str, dict] | None,
+    changed_surfaces: frozenset[str] | None,
+) -> GateBlocker | None:
+    """None means verification entry; an empty change set still requires final proof."""
+    item_id = item["id"]
+    cases = item.get("test_case_refs", [])
+    surfaces = item.get("surfaces", [])
+    evidence = record.get("evidence_refs", [])
+
+    def missing(message: str) -> GateBlocker:
+        return GateBlocker(
+            "PLAN_PROOF_MISSING", "verification", message,
+            source=item_id, recover_to="VERIFYING",
+        )
+
+    if changed_surfaces is not None:
+        if latest_proof_receipts is not None and not _latest_receipt_matches(
+            harness_dir, record, latest_proof_receipts.get(item_id), head=head, workspace=workspace,
+        ):
+            return missing(
+                "current proof does not match latest accepted receipt; refresh: "
+                f"harness plan refresh-proof {item_id} "
+                + " ".join(f"--evidence {ref}" for ref in evidence)
+            )
+        if cases:
+            issue = _item_proof_issue(harness_dir, cases, evidence, qualified_cases, head, workspace)
+            if issue:
+                return missing(issue)
+        if surfaces and not record.get("surface_refs"):
+            return missing("complete surface item lacks surface references")
+
+    if surfaces:
+        # Replay omits empty arrays. Only final proof requires nonempty refs.
+        refs = set(record.get("surface_refs", []))
+        if not refs.issubset(surfaces):
+            return _disposition_blocker("surface reference is not declared by item", source=item_id)
+        if changed_surfaces is not None and not refs.issubset(changed_surfaces):
+            return missing("declared surface reference is not changed")
+    elif not cases:
+        return _disposition_blocker("complete item has no proof branch", source=item_id)
+    return None
+
+
 def _validate_p0_projection(
     harness_dir: Path,
     task: dict,
@@ -529,26 +601,11 @@ def _validate_p0_projection(
     """Return existing final-state blockers for one explicit item projection."""
     plan_ids = {item["id"] for item in plan["items"]}
     if unknown := set(items) - plan_ids:
-        return [
-            GateBlocker(
-                "PLAN_DISPOSITION_INVALID",
-                "implementation",
-                f"execution item is absent from plan: {min(unknown)}",
-                recover_to="IMPLEMENTING",
-            )
-        ]
+        return [_disposition_blocker(f"execution item is absent from plan: {min(unknown)}")]
 
     if supersession := _supersession_issue(plan, items):
         item_id, message = supersession
-        return [
-            GateBlocker(
-                "PLAN_DISPOSITION_INVALID",
-                "implementation",
-                message,
-                source=item_id,
-                recover_to="IMPLEMENTING",
-            )
-        ]
+        return [_disposition_blocker(message, source=item_id)]
 
     from .decision import load_decisions
 
@@ -562,9 +619,10 @@ def _validate_p0_projection(
         qualified_cases = plan_automation.load_qualified_cases(harness_dir)
     except EvidenceValidationError as exc:
         raise PlanArtifactError(str(exc)) from exc
-    user_changes = (task.get("risk") or {}).get("user_changes", {})
-    protected = set(user_changes.get("paths", []))
+    modified_protected = frozenset()
+    changed_surfaces = None
     if check_proof:
+        user_changes = (task.get("risk") or {}).get("user_changes", {})
         surface_facts = plan_automation.mechanical_surface_facts(
             task,
             plan,
@@ -573,11 +631,9 @@ def _validate_p0_projection(
                 None if user_changes.get("version") == 2 else protected_paths_fingerprint
             ),
         )
-        protected_changed = surface_facts.protected_fingerprint_changed
-        changed_surfaces = set(surface_facts.usable)
-    else:
-        protected_changed = False
-        changed_surfaces = set()
+        changed_surfaces = surface_facts.usable
+        if surface_facts.protected_fingerprint_changed:
+            modified_protected = surface_facts.protected
 
     blockers: list[GateBlocker] = []
     for item in plan["items"]:
@@ -594,11 +650,15 @@ def _validate_p0_projection(
                 )
             )
             continue
+        # Protected changes are additive, before the item's first other blocker.
         if (
             record["status"] == "COMPLETE"
-            and item.get("surfaces", [])
-            and protected_changed
-            and protected & (set(item["surfaces"]) | set(record.get("surface_refs", [])))
+            and item.get("surfaces")
+            and modified_protected
+            and (
+                not modified_protected.isdisjoint(item["surfaces"])
+                or not modified_protected.isdisjoint(record.get("surface_refs", []))
+            )
         ):
             blockers.append(
                 GateBlocker(
@@ -609,178 +669,17 @@ def _validate_p0_projection(
                     recover_to="IMPLEMENTING",
                 )
             )
-        invalid_contract_ref = next(
-            (
-                reference
-                for reference in (
-                    item.get("requirement_refs", [])
-                    + item.get("invariant_refs", [])
-                )
-                if reference not in qualified_cases
-            ),
-            None,
-        )
-        invalid_case_ref = next(
-            (
-                reference
-                for reference in item.get("test_case_refs", [])
-                if reference.split("/", 1)[1]
-                not in qualified_cases.get(reference.split("/", 1)[0], set())
-            ),
-            None,
-        )
-        if record.get("decision_id") and record["decision_id"] not in accepted_decisions:
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    f"decision is not accepted for current task: {record['decision_id']}",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
+        issue = _item_disposition_issue(item, record, accepted_decisions, qualified_cases)
+        if issue:
+            blockers.append(_disposition_blocker(issue, source=item_id))
+        elif record["status"] == "COMPLETE":
+            blocker = _complete_item_blocker(
+                harness_dir, item, record, qualified_cases=qualified_cases,
+                head=head, workspace=workspace, latest_proof_receipts=latest_proof_receipts,
+                changed_surfaces=changed_surfaces,
             )
-        elif invalid_contract_ref:
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    f"plan reference is absent: {invalid_contract_ref}",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
-        elif invalid_case_ref:
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    f"qualified test case is absent from parent: {invalid_case_ref}",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and latest_proof_receipts is not None
-            and not _latest_receipt_matches(
-                harness_dir,
-                record,
-                latest_proof_receipts.get(item_id),
-                head=head,
-                workspace=workspace,
-            )
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "current proof does not match latest accepted receipt; refresh: "
-                    + "harness plan refresh-proof "
-                    + item_id
-                    + " "
-                    + " ".join(
-                        f"--evidence {reference}"
-                        for reference in record.get("evidence_refs", [])
-                    ),
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("test_case_refs", [])
-            and (proof_issue := _item_proof_issue(
-                harness_dir, item["test_case_refs"], record.get("evidence_refs", []),
-                qualified_cases, head, workspace,
-            ))
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    proof_issue,
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("surfaces", [])
-            and not record.get("surface_refs", [])
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "complete surface item lacks surface references",
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            record["status"] == "COMPLETE"
-            and item.get("surfaces", [])
-            and not set(record["surface_refs"]).issubset(item["surfaces"])
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    "surface reference is not declared by item",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("surfaces", [])
-            and not set(record["surface_refs"]).issubset(changed_surfaces)
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "declared surface reference is not changed",
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif record["status"] == "COMPLETE" and not (
-            item.get("test_case_refs", []) or item.get("surfaces", [])
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    "complete item has no proof branch",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
-        elif record["status"] == "SKIPPED" and not record.get("reason", "").strip():
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    "skipped item requires reason",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
-        elif record["status"] == "SUPERSEDED" and not record.get("reason", "").strip():
-            blockers.append(
-                GateBlocker(
-                    "PLAN_DISPOSITION_INVALID",
-                    "implementation",
-                    "superseded item requires reason",
-                    source=item_id,
-                    recover_to="IMPLEMENTING",
-                )
-            )
+            if blocker is not None:
+                blockers.append(blocker)
     return blockers
 
 
@@ -803,15 +702,6 @@ def _artifact_early_blockers(
             ),
         )
     return ()
-
-
-def _mode_blocker(message: str) -> GateBlocker:
-    return GateBlocker(
-        "PLAN_DISPOSITION_INVALID",
-        "implementation",
-        message,
-        recover_to="IMPLEMENTING",
-    )
 
 
 def _task_level_blocker(code: str, message: str) -> GateBlocker:
@@ -848,7 +738,7 @@ def assess_plan_reconciliation_documents(
     )
 
     if not task_level and execution["version"] != 1:
-        blocker = _mode_blocker("final-only task requires plan execution v1")
+        blocker = _disposition_blocker("final-only task requires plan execution v1")
         return PlanAssessment((blocker,), (blocker,), None, None, plan)
 
     if task_level and execution["version"] == 1:
@@ -923,7 +813,7 @@ def assess_plan_verification_entry_documents(
     )
     if not task_level:
         if execution is not None and execution["version"] == 3:
-            return [_mode_blocker("final-only task requires plan execution v1")]
+            return [_disposition_blocker("final-only task requires plan execution v1")]
         return []
     early = _artifact_early_blockers(plan, execution)
     if early:

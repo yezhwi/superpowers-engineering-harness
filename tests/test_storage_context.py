@@ -122,6 +122,18 @@ def test_archive_fragment_requires_one_matching_record(tmp_path, fragment, valid
         assert 'archive fragment not unique' in str(exc.value.__cause__)
 
 
+def test_archive_fragment_rejects_cyclic_yaml(tmp_path):
+    from harness.context.integrity import resolve_reference
+    from harness.context.model import ContextBuildError
+
+    repo = repository(tmp_path)
+    fixture_store(repo)
+    _, _, reference = install_archive(repo, content=b'items: &items [{id: A}, *items]\n')
+    reference['ref'] += '#A'
+    with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN'):
+        resolve_reference(repo, reference)
+
+
 def test_same_bytes_substituted_member_invalidates_saved_context(tmp_path):
     from harness.context.integrity import resolve_reference
     from harness.context.model import ContextBuildError

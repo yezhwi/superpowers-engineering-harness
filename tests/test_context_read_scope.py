@@ -309,7 +309,6 @@ def test_self_hosted_cold_maintained_finding_context_keeps_unreferenced_events_o
     import py_compile
     import shutil
 
-    import yaml
     from test_quality_gate import _maintained_cross_head_finding
 
     def _copy_self_hosted_package(repo: Path) -> None:
@@ -323,46 +322,7 @@ def test_self_hosted_cold_maintained_finding_context_keeps_unreferenced_events_o
     h, finding, _, _ = _maintained_cross_head_finding(
         tmp_path, apply_maintenance=True, prepare_repo=_copy_self_hosted_package
     )
-    (h / "gate.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "gate": {
-                    "architecture": {"mode": "off"},
-                    "requirements": {"must_verified": True, "uncovered_allowed": 0},
-                    "invariants": {"minor_verified": False},
-                    "verification": {"build": "required", "unit_test": "required", "integration_test": "optional"},
-                    "findings": {"critical_allowed": 0, "major_allowed": 0},
-                    "regression": {"confirmed_finding_without_test": 0},
-                    "convergence": {"max_iterations": 5},
-                }
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-    from test_context_builder import _frozen_alignment
-
-    (h / "requirements.yaml").write_text("requirements: []\n", encoding="utf-8")
-    (h / "invariants.yaml").write_text("invariants: []\n", encoding="utf-8")
-    alignment_doc = _frozen_alignment("TASK-050")
-    (h / "alignment.yaml").write_text(yaml.safe_dump(alignment_doc, sort_keys=False), encoding="utf-8")
-    (h / "alignment-freeze.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "version": 2,
-                "task_id": "TASK-050",
-                "contract_hash": alignment_doc["freeze"]["contract_hash"],
-                "architecture_mode": "off",
-                "architecture_fingerprint": None,
-                "declared_modules": [],
-                "decision_selections": {},
-                "boundary_refs": {"interface": [], "permission": [], "persistence": []},
-                "frozen_at": "2026-11-02T00:00:00+00:00",
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
+    test_context_builder.write_maintained_finding_context(h)
     package = h.parent / "src" / "harness"
     unreferenced_event = h / "proof-maintenance" / ("e" * 32 + ".json")
     unreferenced_event.write_text('{"unreferenced": true}', encoding="utf-8")

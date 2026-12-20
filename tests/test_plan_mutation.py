@@ -1364,6 +1364,73 @@ def complete_execution(document: dict) -> dict:
     }
 
 
+def test_final_projection_keeps_protected_path_and_first_disposition_error_in_plan_order(
+    tmp_path, monkeypatch
+):
+    from harness import plan_reconciliation as plans
+    from harness.blockers import GateBlocker
+
+    document = plan()
+    document['items'][0].update(requirement_refs=['REQ-001'], test_case_refs=['REQ-001/TC-001'])
+    current = task(profile='STANDARD', mode='final')
+    current['risk']['user_changes'] = {'paths': ['src/first.py'], 'fingerprint': 'stored'}
+    monkeypatch.setattr(plans, 'protected_paths_fingerprint', lambda paths: 'changed')
+    monkeypatch.setattr(plans, 'changed_paths_since', lambda base: ())
+    execution = {
+        'version': 1,
+        'plan': {'path': '.harness/plan.yaml', 'fingerprint': plans.plan_fingerprint(document)},
+        'items': {'P-001': {'status': 'COMPLETE'}},
+    }
+
+    def assess():
+        return plans.assess_plan_reconciliation_documents(
+            tmp_path, current, document, execution, head='head', workspace='workspace',
+        ).final_blockers
+
+    protected = GateBlocker(
+        'PLAN_PROTECTED_PATHS_MODIFIED', 'implementation',
+        'complete surface item intersects modified protected user path',
+        source='P-001', recover_to='IMPLEMENTING',
+    )
+    pending = GateBlocker(
+        'PLAN_ITEM_UNRECONCILED', 'implementation', 'plan item lacks terminal reconciliation',
+        source='P-002', recover_to='IMPLEMENTING',
+    )
+    assert assess() == (protected, GateBlocker(
+        'PLAN_DISPOSITION_INVALID', 'implementation', 'plan reference is absent: REQ-001',
+        source='P-001', recover_to='IMPLEMENTING',
+    ), pending)
+    execution['items']['P-001']['decision_id'] = 'DEC-001'
+    assert assess() == (protected, GateBlocker(
+        'PLAN_DISPOSITION_INVALID', 'implementation', 'decision is not accepted for current task: DEC-001',
+        source='P-001', recover_to='IMPLEMENTING',
+    ), pending)
+
+
+def test_final_projection_checks_latest_receipt_before_changed_surface(tmp_path, monkeypatch):
+    from harness import plan_reconciliation as plans
+    from harness.blockers import GateBlocker
+
+    document = verification_plan()
+    execution = complete_execution(document)
+    monkeypatch.setattr(plans, 'changed_paths_since', lambda base: ())
+
+    def assess(head):
+        return plans.assess_plan_reconciliation_documents(
+            tmp_path, task(), document, execution, head=head, workspace='sha256:' + 'b' * 64,
+        ).final_blockers
+
+    assert assess('c' * 40) == (GateBlocker(
+        'PLAN_PROOF_MISSING', 'verification',
+        'current proof does not match latest accepted receipt; refresh: harness plan refresh-proof P-001 ',
+        source='P-001', recover_to='VERIFYING',
+    ),)
+    assert assess('a' * 40) == (GateBlocker(
+        'PLAN_PROOF_MISSING', 'verification', 'declared surface reference is not changed',
+        source='P-001', recover_to='VERIFYING',
+    ),)
+
+
 def test_plan_verification_entry_accepts_terminal_history_without_current_proof_reads(
     tmp_path, monkeypatch
 ):
@@ -1390,6 +1457,29 @@ def test_plan_verification_entry_accepts_terminal_history_without_current_proof_
     )
 
     assert blockers == []
+
+
+def test_empty_surface_receipt_is_terminal_but_not_final_proof(tmp_path, monkeypatch):
+    from harness import plan_reconciliation as plans
+    from harness.schema_resources import validate_resource
+
+    document = verification_plan()
+    execution = complete_execution(document)
+    transition = execution['transitions'][-1]
+    transition['surface_refs'] = []
+    transition['proof_receipt']['surface_refs'] = []
+    # Replay omits empty reference arrays from the projected item.
+    del execution['items']['P-001']['surface_refs']
+    validate_resource('plan-execution.schema.json', execution)
+    assert plans.assess_plan_verification_entry_documents(tmp_path, task(), document, execution) == []
+
+    monkeypatch.setattr(plans, 'changed_paths_since', lambda base: ('src/first.py',))
+    final = plans.assess_plan_reconciliation_documents(
+        tmp_path, task(), document, execution, head='a' * 40, workspace='sha256:' + 'b' * 64,
+    ).final_blockers
+    assert [(b.code, b.source, b.message) for b in final] == [
+        ('PLAN_PROOF_MISSING', 'P-001', 'complete surface item lacks surface references'),
+    ]
 
 
 def test_plan_verification_entry_rejects_nonterminal_and_invalid_replay(tmp_path):

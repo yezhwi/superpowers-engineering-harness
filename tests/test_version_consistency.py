@@ -215,6 +215,11 @@ def test_github_actions_ci_workflow_and_src_utf8_text_io_discipline():
     assert "ruff check" in raw_workflow
     assert "pytest" in raw_workflow
     assert "test_wheel_isolation.py" in raw_workflow
+    assert "test_execution_capture.py" in raw_workflow
+    assert "test_container_pytest.py" in raw_workflow
+    assert "test_classification_body_io_is_not_relabelled_as_teardown" in raw_workflow
+    assert "workflow_dispatch" in workflow.get("on", workflow.get(True, {}))
+    assert workflow["jobs"]["regression"]["if"] == "github.event_name == 'workflow_dispatch'"
 
     missing_utf8 = []
     for path in sorted((REPO / "src" / "harness").rglob("*.py")):

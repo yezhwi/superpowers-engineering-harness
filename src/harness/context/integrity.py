@@ -83,17 +83,25 @@ def _manifest(source: AuthoritativeContext, versions: dict, control: dict, worki
 
 
 def _fragment_count(value: object, fragment: str) -> int:
-    if isinstance(value, dict):
-        count = int(value.get("id") == fragment)
-        children = value.values()
-    elif isinstance(value, list):
-        count = 0
-        children = value
-    else:
-        return 0
-    for child in children:
-        count += _fragment_count(child, fragment)
-    return count
+    # Track ancestors, not all visited objects: two aliases count as two occurrences.
+    ancestors = set()
+    remaining = 100_000
+
+    def count(item):
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0 or len(ancestors) > 128 or id(item) in ancestors:
+            raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "cyclic or excessive fragment traversal")
+        if not isinstance(item, (dict, list)):
+            return 0
+        ancestors.add(id(item))
+        matches = int(isinstance(item, dict) and item.get("id") == fragment)
+        for child in item.values() if isinstance(item, dict) else item:
+            matches += count(child)
+        ancestors.remove(id(item))
+        return matches
+
+    return count(value)
 
 
 def resolve_reference(repo_root: Path, reference: dict) -> None:
@@ -109,7 +117,10 @@ def resolve_reference(repo_root: Path, reference: dict) -> None:
     filename, separator, fragment = ref.partition("#")
     path = contained_path(repo_root, filename)
     try:
-        version = file_version(path)
+        if separator and source_access.is_file(path):
+            content, version = source_access.read_versioned_bytes(path)
+        else:
+            content, version = None, file_version(path)
         if version is None:
             raise ContextBuildError(
                 "CONTEXT_REFERENCE_BROKEN", f"missing reference: {filename}"
@@ -117,14 +128,14 @@ def resolve_reference(repo_root: Path, reference: dict) -> None:
         if reference.get("sha256") != version:
             raise ContextBuildError("CONTEXT_STALE", f"reference changed: {filename}")
         if separator:
-            if not fragment or source_access.is_dir(path):
+            if not fragment or content is None:
                 raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "invalid fragment")
-            value = yaml.safe_load(source_access.read_text(path))
+            value = yaml.safe_load(content.decode("utf-8"))
             if _fragment_count(value, fragment) != 1:
                 raise ContextBuildError(
                     "CONTEXT_REFERENCE_BROKEN", f"fragment not unique: {fragment}"
                 )
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, yaml.YAMLError, RecursionError) as exc:
         raise ContextBuildError(
             "CONTEXT_REFERENCE_BROKEN", f"cannot resolve {filename}"
         ) from exc
@@ -150,7 +161,7 @@ def _resolve_storage_reference(repo_root: Path, reference: dict) -> None:
                 value = yaml.safe_load(source_access.read_archive_handle(handle))
                 if _fragment_count(value, fragment) != 1:
                     raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "archive fragment not unique")
-    except (StorageError, OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as error:
+    except (StorageError, OSError, ValueError, TypeError, KeyError, yaml.YAMLError, RecursionError) as error:
         raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "cannot resolve archive reference") from error
 
 

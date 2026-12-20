@@ -541,6 +541,34 @@ def _frozen_alignment(task_id="TASK-028"):
     return document
 
 
+def write_maintained_finding_context(harness):
+    """Complete the STANDARD Context inputs for the TASK-050 cross-HEAD fixture."""
+    write_yaml(harness / "gate.yaml", {"gate": {
+        "architecture": {"mode": "off"},
+        "requirements": {"must_verified": True, "uncovered_allowed": 0},
+        "invariants": {"minor_verified": False},
+        "verification": {"build": "required", "unit_test": "required", "integration_test": "optional"},
+        "findings": {"critical_allowed": 0, "major_allowed": 0},
+        "regression": {"confirmed_finding_without_test": 0},
+        "convergence": {"max_iterations": 5},
+    }})
+    write_yaml(harness / "requirements.yaml", {"requirements": []})
+    write_yaml(harness / "invariants.yaml", {"invariants": []})
+    alignment = _frozen_alignment("TASK-050")
+    write_yaml(harness / "alignment.yaml", alignment)
+    write_yaml(harness / "alignment-freeze.yaml", {
+        "version": 2,
+        "task_id": alignment["task_id"],
+        "contract_hash": alignment["freeze"]["contract_hash"],
+        "architecture_mode": "off",
+        "architecture_fingerprint": None,
+        "declared_modules": [],
+        "decision_selections": {},
+        "boundary_refs": {"interface": [], "permission": [], "persistence": []},
+        "frozen_at": "2026-11-02T00:00:00+00:00",
+    })
+
+
 def _write_matching_seal(harness, document):
     from harness.alignment import ArchitectureFreezeFacts, validate_sealed_freeze
 
@@ -1151,6 +1179,34 @@ def test_seeded_requirement_subsets_always_preserve_all_must_records(harness):
         source.requirements[:] = records
         core = build_control_core(source)
         assert core["requirements"] == [r for r in records if r["priority"] == "must"]
+
+
+def test_document_reference_reuses_observed_digest(tmp_path, monkeypatch):
+    from harness.context.source import FileContextSource
+    from harness.source_access import source_scope
+
+    root = tmp_path / '.harness'
+    root.mkdir()
+    path = root / 'records.yaml'
+    raw = b'items: [{id: A}]\n'
+    path.write_bytes(raw)
+    sha256 = hashlib.sha256
+    expected = 'sha256:' + sha256(raw).hexdigest()
+    hashes = []
+
+    def measured(data=b'', **kwargs):
+        if data == raw:
+            hashes.append(data)
+        return sha256(data, **kwargs)
+
+    source = FileContextSource(root)
+    monkeypatch.setattr(hashlib, 'sha256', measured)
+    with source_scope(tmp_path, allowed=[path]) as observed:
+        assert source._document(path.name) == {'items': [{'id': 'A'}]}
+        assert source.references[path.name]['sha256'] == expected
+        assert observed.snapshot()['.harness/records.yaml']['bytes'] == expected
+        assert len(hashes) == 1
+    assert len(hashes) == 2  # Scope exit must independently check the source.
 
 
 def test_generate_reuses_decision_parsing_and_schema_preparation(harness, monkeypatch):

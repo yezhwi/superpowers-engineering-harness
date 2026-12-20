@@ -6,6 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .execution_capture import LIMIT
 from .execution_proof import runs
 
 SCHEMA = "container-pytest/v1"
@@ -52,8 +53,10 @@ def parse_maps(entries):
 
 
 def map_node(node, path_map):
+    if not isinstance(node, str):
+        raise ContainerRefusal("CONTAINER_REPORT_TRANSFER_FAILED")
     file, separator, suffix = node.partition("::")
-    if not isinstance(node, str) or not file.startswith("/"):
+    if not file.startswith("/"):
         raise ContainerRefusal("CONTAINER_PATH_MAP_MISMATCH")
     matches = []
     for container, repo in path_map:
@@ -126,6 +129,10 @@ def admit(report, attempt):
     """Return pytest-execution/v1 proof, or refuse. Does not rewrite receipts."""
     if not isinstance(report, dict) or set(report) != _FIELDS or report.get("schema") != SCHEMA:
         raise ContainerRefusal("CONTAINER_REPORT_TRANSFER_FAILED")
+    if not all(isinstance(report[key], str) for key in ('run_id', 'attempt', 'command', 'source_fingerprint')):
+        raise ContainerRefusal("CONTAINER_REPORT_TRANSFER_FAILED")
+    if not isinstance(report['target'], dict):
+        raise ContainerRefusal("CONTAINER_REPORT_TRANSFER_FAILED")
     if report["run_id"] in attempt.retired_run_ids or report["attempt"] != attempt.attempt:
         raise ContainerRefusal("CONTAINER_REPORT_STALE")
     if report["run_id"] != attempt.run_id:
@@ -180,7 +187,11 @@ def kubectl_argv(command, attempt, path_map):
         "HARNESS_CONTAINER_ROOT": root,
         "HARNESS_PYTEST_ARGS": json.dumps(_pytest_args(payload), separators=(",", ":")),
     }
-    return [*prefix, "--", "env", *[f"{key}={value}" for key, value in environment.items()], "python", "-"]
+    # The reporter travels over stdin. A TTY would merge diagnostic and report streams.
+    return [
+        *prefix, "--stdin=true", "--tty=false", "--", "env",
+        *[f"{key}={value}" for key, value in environment.items()], "python", "-",
+    ]
 
 
 def interpret(stdout, returncode, attempt, *, timed_out=False):
@@ -189,8 +200,12 @@ def interpret(stdout, returncode, attempt, *, timed_out=False):
     if not stdout:
         return None, "CONTAINER_PROCESS_EXIT" if returncode else "CONTAINER_REPORT_MISSING", returncode or 1
     try:
-        report = json.loads(stdout)
-    except json.JSONDecodeError:
+        if isinstance(stdout, str):
+            stdout = stdout.encode('utf-8')
+        if not isinstance(stdout, (bytes, bytearray)) or len(stdout) > LIMIT:
+            return None, "CONTAINER_REPORT_TRANSFER_FAILED", returncode or 1
+        report = json.loads(stdout.decode('utf-8'))
+    except (ValueError, RecursionError):
         return None, "CONTAINER_REPORT_TRANSFER_FAILED", returncode or 1
     if not isinstance(report, dict) or report.get("exit_code") != returncode:
         return None, "CONTAINER_PROCESS_EXIT", returncode or 1

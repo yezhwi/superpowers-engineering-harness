@@ -70,6 +70,16 @@ Evidence references resolve ID, filename, canonical relative path, or canonical 
 
 Gate assessment separates `quality` from `release_readiness`. A quality PASS is MR-ready only when readiness is READY; DRAFT_ONLY never emits Ready MR output.
 
+### Evidence transport and reference limits
+
+Local command stdout and stderr are drained together; each log retains the last 4,000 characters, replacing malformed UTF-8. Container execution passes the reporter via `kubectl exec` stdin with TTY disabled, using argv rather than a shell. The reporter reserves a separate descriptor for the UTF-8 JSON report and sends ordinary stdout (including subprocess output) to the null device. The host retains at most 16 MiB plus one overflow byte and rejects oversized reports rather than validating a truncated prefix. Container stderr remains diagnostic text. Timeout and cancellation still stop the owned process group.
+
+For a local file with an ID fragment, Context checks the digest and parses the ID from the same observed bytes. It does not cache these bytes across lookups or skip the independent scope-exit and publication checks.
+
+When resolving a local or archived YAML ID fragment, Context counts alias occurrences separately. An ancestor cycle, more than 128 levels below the root, or more than 100,000 visited values per lookup is `CONTEXT_REFERENCE_BROKEN`. These are traversal limits, not a bound on parsing arbitrary YAML.
+
+The macOS CI workflow runs core checks and targeted regressions on pushes to main and pull requests. Maintainers can request a separate repository regression via **Actions → CI → Run workflow**. It does not produce task evidence or change the related-only policy.
+
 ## Core proof loops
 
 ```text

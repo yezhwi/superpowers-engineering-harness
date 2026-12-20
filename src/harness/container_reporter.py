@@ -1,6 +1,5 @@
 """Stdlib-and-pytest reporter copied into the container. No host control plane."""
 
-import io
 import json
 import os
 import sys
@@ -94,7 +93,7 @@ def _document(exit_code, root):
     return document
 
 
-def main():
+def main(report):
     required = ("HARNESS_RUN_ID", "HARNESS_ATTEMPT", "HARNESS_COMMAND", "HARNESS_TARGET",
                 "HARNESS_SOURCE_FINGERPRINT", "HARNESS_CONTAINER_ROOT", "HARNESS_PYTEST_ARGS")
     if any(not os.environ.get(name) for name in required):
@@ -108,17 +107,17 @@ def main():
         global _state
         _state = {"collected": set(), "passed": set(), "failed": set(), "skipped": set(),
                   "assertion_failures": set(), "errors": 1}
-        json.dump(_document(1, root), sys.stdout)
+        json.dump(_document(1, root), report)
         return 1
-    stdout = sys.stdout
-    sys.stdout = io.StringIO()
-    try:
-        exit_code = pytest.main(args, plugins=[sys.modules[__name__]])
-    finally:
-        sys.stdout = stdout
-    json.dump(_document(exit_code, root), sys.stdout)
+    exit_code = pytest.main(args, plugins=[sys.modules[__name__]])
+    json.dump(_document(exit_code, root), report)
     return int(exit_code)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # Keep a non-inheritable report channel. Native writes and children inherit
+    # the sink on fd 1, including during interpreter shutdown after pytest exits.
+    with os.fdopen(os.dup(1), 'w', encoding='utf-8') as report_stream:
+        with open(os.devnull, 'wb') as sink:
+            os.dup2(sink.fileno(), 1)
+        raise SystemExit(main(report_stream))

@@ -374,6 +374,87 @@ def test_fragment_resolution_requires_exactly_one_record(
         resolve_reference(harness.parent, reference)
 
 
+@pytest.mark.parametrize('content', [
+    'items: &items [{id: A}, *items]',
+    'items: [&record {id: A}, *record]',
+    '[' * 140 + '{id: A}' + ']' * 140,
+    'items: [{id: A}, &b [1,2,3,4,5,6,7,8,9,0]' + ', *b' * 10000 + ']',
+], ids=['cycle', 'repeated-id', 'depth', 'work'])
+def test_fragment_traversal_rejects_invalid_graphs(tmp_path, content):
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+
+    path = tmp_path / 'records.yaml'
+    path.write_text(content)
+    with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN'):
+        resolve_reference(tmp_path, {'ref': 'records.yaml#A', 'sha256': file_version(path)})
+
+
+def test_fragment_reads_one_snapshot_and_scope_still_rechecks(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+    from harness.source_access import source_scope
+
+    path = tmp_path / 'records.yaml'
+    path.write_text('items: [{id: A}]')
+    reference = {'ref': 'records.yaml#A', 'sha256': file_version(path)}
+    reads = []
+    read = Path.read_bytes
+
+    def measured(candidate):
+        content = read(candidate)
+        if candidate == path:
+            reads.append(content)
+        return content
+
+    monkeypatch.setattr(Path, 'read_bytes', measured)
+    with source_scope(tmp_path, allowed=[path]) as observed:
+        resolve_reference(tmp_path, reference)
+        assert observed.snapshot()[path.name]['bytes'] == reference['sha256']
+        assert reads == [b'items: [{id: A}]']
+    assert reads == [b'items: [{id: A}]'] * 2
+
+    with pytest.raises(ContextBuildError, match='CONTEXT_STALE'):
+        with source_scope(tmp_path, allowed=[path]):
+            resolve_reference(tmp_path, reference)
+            path.write_text('items: [{id: B}]')
+    with pytest.raises(ContextBuildError, match='CONTEXT_STALE'):
+        resolve_reference(tmp_path, reference)
+
+
+def test_fragment_hash_and_id_must_describe_the_same_bytes(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+
+    path = tmp_path / 'records.yaml'
+    path.write_text('items: [{id: A}]')
+    reference = {'ref': 'records.yaml#B', 'sha256': file_version(path)}
+    read = Path.read_bytes
+
+    def replace_after_read(candidate):
+        content = read(candidate)
+        if candidate == path:
+            path.write_text('items: [{id: B}]')
+        return content
+
+    monkeypatch.setattr(Path, 'read_bytes', replace_after_read)
+    with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN'):
+        resolve_reference(tmp_path, reference)
+
+
+def test_fragment_shared_child_without_matching_id_is_not_a_cycle(tmp_path):
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+
+    path = tmp_path / 'records.yaml'
+    path.write_text('items: [&other {id: B}, *other, {id: A}]')
+    resolve_reference(tmp_path, {'ref': 'records.yaml#A', 'sha256': file_version(path)})
+
+
 @pytest.mark.parametrize(
     "ref", ["../escape", "/tmp/outside", ".harness/does-not-exist"]
 )
@@ -573,42 +654,7 @@ def test_maintained_finding_context_tracks_exact_event_and_rejects_evidence_smug
     from test_quality_gate import _maintained_cross_head_finding
 
     h, finding, _, _ = _maintained_cross_head_finding(tmp_path, apply_maintenance=True)
-    # Complete minimal canonical docs needed by STANDARD Context build.
-    (h / "gate.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "gate": {
-                    "architecture": {"mode": "off"},
-                    "requirements": {"must_verified": True, "uncovered_allowed": 0},
-                    "invariants": {"minor_verified": False},
-                    "verification": {"build": "required", "unit_test": "required", "integration_test": "optional"},
-                    "findings": {"critical_allowed": 0, "major_allowed": 0},
-                    "regression": {"confirmed_finding_without_test": 0},
-                    "convergence": {"max_iterations": 5},
-                }
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
-    )
-    (h / "requirements.yaml").write_text("requirements: []\n", encoding="utf-8")
-    (h / "invariants.yaml").write_text("invariants: []\n", encoding="utf-8")
-    alignment_doc = test_context_builder._frozen_alignment("TASK-050")
-    write_yaml(h / "alignment.yaml", alignment_doc)
-    write_yaml(
-        h / "alignment-freeze.yaml",
-        {
-            "version": 2,
-            "task_id": "TASK-050",
-            "contract_hash": alignment_doc["freeze"]["contract_hash"],
-            "architecture_mode": "off",
-            "architecture_fingerprint": None,
-            "declared_modules": [],
-            "decision_selections": {},
-            "boundary_refs": {"interface": [], "permission": [], "persistence": []},
-            "frozen_at": "2026-11-02T00:00:00+00:00",
-        },
-    )
+    test_context_builder.write_maintained_finding_context(h)
 
     # Drop an unreferenced orphan event in proof-maintenance/ to verify no directory scan.
     orphan = h / "proof-maintenance" / ("f" * 32 + ".json")

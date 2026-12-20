@@ -108,6 +108,45 @@ def test_select_unique_minimum_cover_enforces_closed_limits():
     assert atoms_error.value.code == "PLAN_AUTO_LIMIT_EXCEEDED"
 
 
+@pytest.mark.parametrize('missing', [False, True])
+def test_cover_does_not_enumerate_forced_or_impossible_16_atom_sets(monkeypatch, missing):
+    from harness import plan_automation
+
+    candidates = tuple(candidate(f'e-{i:02}', i) for i in range(16))
+    if missing:
+        candidates = (*candidates[:-1], candidate('overlap', 0, 1))
+
+    def unexpected_search(*args):
+        pytest.fail('no optional choices need searching')
+
+    monkeypatch.setattr(plan_automation, 'combinations', unexpected_search)
+    if missing:
+        with pytest.raises(PlanAutomationError, match='PLAN_PROOF_MISSING'):
+            select_unique_minimum_cover(0xffff, candidates)
+    else:
+        assert select_unique_minimum_cover(0xffff, candidates) == tuple(c.ref for c in candidates)
+
+
+def test_forced_evidence_does_not_collapse_distinct_minimum_choices():
+    # After z covers bits 0 and 1, a and b each cover just bit 2. They still
+    # represent distinct receipts, not equivalent masks in the original input.
+    forced = candidate('z', 0, 1)
+    first, second = candidate('a', 1, 2), candidate('b', 2)
+    with pytest.raises(PlanAutomationError, match='PLAN_AUTO_PROOF_AMBIGUOUS'):
+        select_unique_minimum_cover(0b111, (forced, first, second))
+    # The optional winner must be merged with the forced receipt in canonical order.
+    winner = candidate('a-both', 2, 3)
+    assert select_unique_minimum_cover(
+        0b1111, (forced, winner, second, candidate('c', 3)),
+    ) == ('a-both', 'z')
+
+
+def test_candidate_limit_precedes_missing_coverage():
+    candidates = tuple(EvidenceCandidate(f'e-{i:02}', i) for i in range(1, 18))
+    with pytest.raises(PlanAutomationError, match='PLAN_AUTO_LIMIT_EXCEEDED'):
+        select_unique_minimum_cover(0xffff, candidates)
+
+
 def test_select_unique_minimum_cover_is_deterministic_for_input_order():
     forward = (candidate("z", 2), candidate("a", 0), candidate("m", 1))
 

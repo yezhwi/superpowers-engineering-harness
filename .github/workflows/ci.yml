@@ -5,12 +5,13 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -56,3 +57,38 @@ jobs:
             tests/test_wheel_isolation.py \
             tests/test_schema_resources.py \
             tests/test_workspace.py
+
+      - name: Check capture, report admission, references and owner teardown
+        if: matrix.python-version == '3.11'
+        run: |
+          python -B -m pytest -q -p no:cacheprovider \
+            tests/test_execution_capture.py \
+            tests/test_container_pytest.py \
+            tests/test_plan_mutation.py::test_empty_surface_receipt_is_terminal_but_not_final_proof \
+            tests/test_context_builder.py::test_document_reference_reuses_observed_digest \
+            tests/test_context_integrity.py::test_fragment_reads_one_snapshot_and_scope_still_rechecks \
+            tests/test_context_integrity.py::test_fragment_hash_and_id_must_describe_the_same_bytes \
+            tests/test_context_integrity.py::test_fragment_resolution_requires_exactly_one_record \
+            tests/test_context_integrity.py::test_fragment_traversal_rejects_invalid_graphs \
+            tests/test_context_integrity.py::test_fragment_shared_child_without_matching_id_is_not_a_cycle \
+            tests/test_storage_context.py::test_archive_fragment_requires_one_matching_record \
+            tests/test_storage_context.py::test_archive_fragment_rejects_cyclic_yaml \
+            tests/test_collect_evidence.py::test_collector_owner_teardown_reports_real_commit_state \
+            tests/test_publication_admission.py::test_classification_body_io_is_not_relabelled_as_teardown
+
+  # Maintainer-only repository verification, not Harness task evidence.
+  regression:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install package and development dependencies
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77.0.3" wheel
+          python -m pip install --no-build-isolation -e ".[dev]"
+      - name: Run repository regression and report slowest tests
+        run: python -B -m pytest -q -p no:cacheprovider --durations=30 tests

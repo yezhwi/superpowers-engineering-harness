@@ -136,6 +136,64 @@ def test_path_binding_uses_segments_not_raw_string_prefix(owner, path, want):
     assert path_is_owned(path, [owner]) is want
 
 
+def test_owner_parsing_is_independent_of_optional_requirement_count(harness, monkeypatch):
+    from harness.context import selector
+
+    source, _ = select(harness)
+    source.task['scope']['owned_paths'] = ['tests/**', 'tests/owned/**', 'tests/*/test_x.py']
+    parse = selector._parts
+    owner_reads = []
+
+    def measured(path):
+        if path in {'tests/owned', 'tests/owned/**'}:
+            owner_reads.append(path)
+        return parse(path)
+
+    monkeypatch.setattr(selector, '_parts', measured)
+    for size in (1, 40):
+        owner_reads.clear()
+        source.requirements[:] = [requirement('REQ-001', 'tests/owned/test_x.py::test_one')] + [
+            requirement(f'REQ-{i + 2:03}', f'tests/other{i}/test_x.py') for i in range(size)
+        ]
+        selected = selector.DeterministicSelector().select(source, 'LOCAL')
+        assert [row['id'] for row in selected.working['requirements']] == ['REQ-001']
+        if size == 1:
+            baseline = len(owner_reads)
+        else:
+            assert len(owner_reads) == baseline
+
+    source.task['scope']['owned_paths'] = ['tests/other0']
+    selected = selector.DeterministicSelector().select(source, 'LOCAL')
+    assert [row['id'] for row in selected.working['requirements']] == ['REQ-002']
+
+
+@pytest.mark.parametrize('mode', ['compact', 'full'])
+def test_cross_task_decisions_keep_omission_order_and_authority(harness, mode):
+    from harness.context.selector import DeterministicSelector
+
+    source, _ = select(harness)
+    source.decisions[:] = [
+        {'id': 'DEC-001', 'task_id': source.task['task']['id'], 'status': 'ACCEPTED', 'supersedes': 'DEC-002'},
+        {'id': 'DEC-002', 'task_id': 'other', 'status': 'ACCEPTED'},
+        {'id': 'DEC-003', 'task_id': 'other', 'status': 'ACCEPTED'},
+        {'id': 'DEC-004', 'task_id': 'other', 'status': 'PROPOSED'},
+    ]
+    source.decision_metadata[:] = source.decisions + [{'id': 'DEC-005', 'task_id': 'other', 'status': 'ACCEPTED'}]
+    for name in ['index', 'DEC-002', 'DEC-003', 'DEC-004']:
+        path = f'decisions/{name}.yaml'
+        source.references[path] = {'ref': f'.harness/{path}', 'sha256': 'sha256:' + 'a' * 64}
+
+    selected = DeterministicSelector().select(source, 'LOCAL', mode=mode)
+    expected = [('DEC-002', 'cross_task_reference'), ('DEC-003', 'different_task_not_referenced')]
+    if mode == 'compact':
+        expected.append(('DEC-004', 'non_global_record'))
+    expected.append(('DEC-005', 'different_task_not_referenced'))
+    rows = [row for row in selected.omitted if row['id'].startswith('DEC-')]
+    assert [(row['id'], row['reason']) for row in rows] == expected
+    assert rows[-1]['ref'] == '.harness/decisions/index.yaml#DEC-005'
+    assert [row['id'] for row in selected.working['decisions']] == (['DEC-004'] if mode == 'full' else [])
+
+
 def test_closed_finding_and_nonaccepted_decision_are_omitted(harness):
     from test_decision import proposal
 
@@ -389,6 +447,27 @@ def test_declared_but_unselected_test_and_file_paths_are_accounted(harness):
     }
     assert "src/proposed.py" not in selected.working["files"]
     assert "tests/other.py::test_case" not in selected.working["tests"]
+
+
+def test_duplicate_paths_keep_winning_declaration_and_sorted_omissions(harness):
+    from harness.context.selector import DeterministicSelector
+
+    source, _ = select(harness)
+    scope = source.task['scope']
+    scope['owned_paths'] = ['tests', 'src/b.py']
+    scope['protected_user_paths'] = ['src/z.py', 'src/a.py', 'src/b.py']
+    source.observability['applicability']['inspected_paths'] = ['src/a.py']
+    source.impact['impact'] = {
+        'changed': ['tests', 'src/b.py'],
+        'direct_dependents': ['tests', 'src/a.py', 'src/b.py'],
+    }
+    selected = DeterministicSelector().select(source, 'LOCAL')
+    assert selected.working['files'] == ['src/b.py']
+    assert [(row['id'], row['ref']) for row in selected.omitted if row['id'].startswith('file:')] == [
+        ('file:src/a.py', '.harness/current-task.yaml'),
+        ('file:src/z.py', '.harness/current-task.yaml'),
+        ('file:tests', '.harness/impact.yaml'),
+    ]
 
 
 def test_duplicate_dependency_does_not_override_local_changed_file(harness):

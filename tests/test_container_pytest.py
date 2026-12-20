@@ -117,6 +117,23 @@ def test_bad_report_cannot_pass(change, code):
     assert caught.value.code == code
 
 
+@pytest.mark.parametrize('raw', [
+    b'\xff', b'[' * 1500 + b']' * 1500,
+    json.dumps(_report(run_id=[])).encode(), json.dumps(_report(collected=[None])).encode(),
+    json.dumps(_report(attempt={})).encode(), json.dumps(_report(exit_code=False)).encode(),
+], ids=['encoding', 'depth', 'run-id', 'node', 'attempt', 'boolean-exit'])
+def test_malformed_transport_is_a_stable_refusal(raw):
+    assert interpret(raw, 0, _attempt()) == (None, 'CONTAINER_REPORT_TRANSFER_FAILED', 1)
+
+
+def test_oversized_report_is_not_admitted_even_with_valid_prefix():
+    from harness.execution_capture import LIMIT
+
+    raw = json.dumps(_report()).encode()
+    assert interpret(raw.ljust(LIMIT), 0, _attempt())[0] is not None
+    assert interpret(raw.ljust(LIMIT + 1), 0, _attempt()) == (None, 'CONTAINER_REPORT_TRANSFER_FAILED', 1)
+
+
 def test_duplicate_and_process_failures_have_no_proof():
     with pytest.raises(ContainerRefusal) as caught:
         admit(_report(), _attempt(accepted_attempts=frozenset({"attempt-1"})))
@@ -153,6 +170,26 @@ def _run_reporter(root: Path, args, filename, source):
         [sys.executable, str(REPORTER)], cwd=root, env=env, capture_output=True, text=True, check=False,
     )
     return completed.returncode, json.loads(completed.stdout)
+
+
+def test_reporter_discards_uncaptured_binary_log_without_corrupting_report(tmp_path):
+    code, report = _run_reporter(
+        tmp_path, ['-s', 'tests/test_sample.py'], 'test_sample.py',
+        'import sys\ndef test_one():\n    sys.stdout.buffer.write(b"log" * 100000)\n',
+    )
+    assert code == 0
+    assert report['passed'] == [str(tmp_path / 'tests/test_sample.py') + '::test_one']
+
+
+def test_reporter_isolates_native_and_child_stdout(tmp_path):
+    code, report = _run_reporter(
+        tmp_path, ['-s', 'tests/test_sample.py'], 'test_sample.py',
+        'import os, subprocess, sys\ndef test_one():\n'
+        '    os.write(1, b"native log\\n")\n'
+        '    subprocess.run([sys.executable, "-c", "print(1234)"], check=True)\n',
+    )
+    assert code == 0
+    assert report['passed'] == [str(tmp_path / 'tests/test_sample.py') + '::test_one']
 
 
 def test_reporter_distinguishes_live_outcomes(tmp_path):
@@ -201,6 +238,46 @@ def _mapped(report, root: Path):
     return proof["runs"][0]
 
 
+@pytest.mark.parametrize('flags', ['', '-i', '--stdin=false -t'])
+def test_container_transport_streams_reporter_without_a_tty(tmp_path, monkeypatch, flags):
+    import os
+
+    from harness.collect_evidence import _container_execution
+
+    # Stand-in for the kubectl process, not a live Kubernetes claim. Like exec,
+    # stdin defaults off. Run the actual reporter from stdin, never a host fallback.
+    client = tmp_path / 'kubectl'
+    client.write_text(
+        f'#!{sys.executable}\n'
+        'import os, sys\n'
+        'sep = sys.argv.index("--")\n'
+        'args = sys.argv[1:sep]\n'
+        'assert args[:3] == ["-n", "demo", "exec"]\n'
+        'stdin = tty = False\n'
+        'for flag in args:\n'
+        '    if flag in ("-i", "--stdin", "--stdin=true"): stdin = True\n'
+        '    if flag == "--stdin=false": stdin = False\n'
+        '    if flag in ("-t", "--tty", "--tty=true"): tty = True\n'
+        '    if flag == "--tty=false": tty = False\n'
+        'assert stdin and not tty\n'
+        'assert sys.argv[sep+1] == "env" and sys.argv[-2:] == ["python", "-"]\n'
+        'os.environ.update(arg.split("=", 1) for arg in sys.argv[sep+2:-2])\n'
+        'os.execv(sys.executable, [sys.executable, "-B", "-"])\n'
+    )
+    client.chmod(0o700)
+    monkeypatch.setenv('PATH', str(tmp_path) + os.pathsep + os.environ['PATH'])
+    monkeypatch.setenv('PYTEST_DISABLE_PLUGIN_AUTOLOAD', '1')
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests/test_sample.py').write_text('def test_one(): pass\n')
+    command = f'kubectl -n demo exec {flags} deploy/app -c api -- pytest tests/test_sample.py'
+    code, _, stderr, proof, error, receipt = _container_execution(
+        command, (f'{tmp_path}=',), FP, FP, None,
+    )
+    assert (code, error) == (0, None), stderr
+    assert receipt['target'] == {'namespace': 'demo', 'workload': 'deploy/app', 'container': 'api'}
+    assert proof['runs'][0]['passed'] == [NODE]
+
+
 def test_container_collection_does_not_run_host_pytest(monkeypatch):
     fingerprints = iter((FP, FP))
 
@@ -213,7 +290,7 @@ def test_container_collection_does_not_run_host_pytest(monkeypatch):
     monkeypatch.setattr("harness.collect_evidence.git_head", lambda: "a" * 40)
     monkeypatch.setattr("harness.collect_evidence.snapshot", snapshot)
     monkeypatch.setattr("harness.collect_evidence.execution_capture.run", fail_host)
-    monkeypatch.setattr("harness.collect_evidence.subprocess.run", fail_host)
+    monkeypatch.setattr("harness.collect_evidence.execution_capture.run_command", fail_host)
 
     def spawn(argv, reporter):
         assert Path(argv[0]).name == "kubectl"

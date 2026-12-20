@@ -58,7 +58,7 @@ VALID_TYPES = {
     "custom",
 }
 
-TAIL_CHARS = 4000
+TAIL_CHARS = execution_capture.TAIL_CHARS
 COMMAND_TIMEOUT_SECONDS = 1800
 FINDING_ID_PATTERN = re.compile(r"^(?:FND|CPLX|DIAG)-[0-9]+$")
 _SHELL_SEP = frozenset({"&&", ";", "|", "||"})
@@ -706,8 +706,8 @@ def _container_execution(command_text, path_map, before, after, spawn):
         )
         if spawn is None:
             def spawn(argv, reporter):
-                completed = subprocess.run(
-                    argv, input=reporter, capture_output=True, timeout=COMMAND_TIMEOUT_SECONDS, check=False,
+                completed = execution_capture.run_reporter(
+                    argv, reporter, timeout=COMMAND_TIMEOUT_SECONDS,
                 )
                 return completed.returncode, completed.stdout, completed.stderr
         proof, error, exit_code, stdout, stderr = run_report(command_text, attempt, attempt.path_map, spawn)

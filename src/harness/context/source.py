@@ -67,14 +67,13 @@ class FileContextSource:
             )
         return path
 
-    def _reference(self, name: str, *, content: bytes | None = None) -> dict:
+    def _reference(self, name: str, *, version: str | None = None) -> dict:
         path = self._checked_path(name)
+        if version is None:
+            _, version = source_access.read_versioned_bytes(path)
         reference = {
             "ref": path.relative_to(self.harness_dir.parent).as_posix(),
-            "sha256": "sha256:"
-            + hashlib.sha256(
-                content if content is not None else source_access.read_bytes(path)
-            ).hexdigest(),
+            "sha256": version,
         }
         self.references[name] = reference
         return reference
@@ -84,8 +83,8 @@ class FileContextSource:
     ):
         path = self._checked_path(name)
         try:
-            content = source_access.read_bytes(path)
-            self._reference(name, content=content)
+            content, version = source_access.read_versioned_bytes(path)
+            self._reference(name, version=version)
             document = yaml.safe_load(content.decode("utf-8"))
         except FileNotFoundError as exc:
             if optional:
@@ -224,8 +223,7 @@ class FileContextSource:
         meta = indexed[decision_id]
         name = f"decisions/{decision_id}.yaml"
         path = self._checked_path(name)
-        content = source_access.read_bytes(path)
-        digest = "sha256:" + hashlib.sha256(content).hexdigest()
+        _, digest = source_access.read_versioned_bytes(path)
         if digest != meta["sha256"]:
             raise ContextBuildError(
                 "CONTEXT_SCHEMA_INVALID",
@@ -237,7 +235,7 @@ class FileContextSource:
                 "CONTEXT_SCHEMA_INVALID",
                 f"decision identity mismatch: {decision_id}",
             )
-        self._reference(name, content=content)
+        self._reference(name, version=digest)
         return record
 
     def _load_task_decisions(self, task_id: str):
@@ -324,7 +322,7 @@ class FileContextSource:
                     "CONTEXT_SCHEMA_INVALID",
                     f"maintenance event digest mismatch: {rel}",
                 )
-            self._reference(rel, content=event_snap.content)
+            self._reference(rel, version=actual_digest)
 
     def _validate_frozen_alignment(
         self,

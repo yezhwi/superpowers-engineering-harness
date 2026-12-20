@@ -385,14 +385,20 @@ def source_scope(
 
 
 def read_bytes(path: Path) -> bytes:
+    return read_versioned_bytes(path)[0]
+
+
+def read_versioned_bytes(path: Path) -> tuple[bytes, str]:
+    """Return the exact bytes and digest recorded by this observation."""
     _check(path, explicit=True)
     try:
         content = Path(path).read_bytes()
     except FileNotFoundError:
         _observe(path, "bytes", None)
         raise
-    _observe(path, "bytes", _hash(content))
-    return content
+    version = _hash(content)
+    _observe(path, "bytes", version)
+    return content, version
 
 
 def _open_beneath(path: Path, root: Path) -> int:
