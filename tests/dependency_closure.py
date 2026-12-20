@@ -71,12 +71,7 @@ ALLOWED = ENTRIES | {
     "transaction",
     "transaction_recovery",
     "_scope_replay",
-    "evidence_validator",
     "finding_closure",
-    "decision",
-    "interface_contract",
-    "diagnosability",
-    "risk_boundaries",
     "risk",
     "init",
     "templates",
@@ -188,7 +183,6 @@ def assert_trusted_closure(
                     f"DEPENDENCY_CLOSURE_UNDECLARED: {module} -> {dependency}"
                 )
             pending.add(dependency)
-        if module not in adapters:
-            lines = _direct_io_lines(tree)
-            if lines:
-                raise AssertionError(f"DIRECT_IO: {module}:{lines}")
+        lines = _direct_io_lines(tree)
+        if lines:
+            raise AssertionError(f"DIRECT_IO: {module}:{lines}")

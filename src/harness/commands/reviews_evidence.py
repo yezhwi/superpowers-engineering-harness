@@ -386,14 +386,9 @@ def cmd_benchmark_alignment(records: Path) -> int:
 def cmd_benchmark_compare(fixtures: Path, baseline: Path, adaptive: Path) -> int:
     harness_dir = cp_harness_root()
     try:
-        report = _cp().benchmark.compare_benchmarks(fixtures, baseline, adaptive)
-        import yaml
-
-        fixture_rows = [
-            yaml.safe_load(path.read_text(encoding="utf-8"))
-            for path in sorted(fixtures.glob("*.yaml"))
-        ]
-        report["acceptance"] = _cp().benchmark.evaluate_acceptance(report, fixture_rows)
+        report = _cp().benchmark.compare_benchmarks(
+            fixtures, baseline, adaptive, include_acceptance=True
+        )
     except (OSError, ValueError) as exc:
         cp_print(str(exc), file=sys.stderr)
         return 2
@@ -470,7 +465,7 @@ def cmd_context(action: str | None, mode: str, json_output: bool, *, trigger: st
                     else {"context_hash": document["context_hash"], "integrity": integrity}
                 )
             payload = (
-                _cp()._agent_context_view(result)
+                _agent_context_view(result)
                 if action is None and mode == "compact" and not json_output
                 else result
             )

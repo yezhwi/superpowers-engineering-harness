@@ -1,9 +1,7 @@
 """Fail-closed validation of full Context before any CLI publication exists."""
 
-from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
-from typing import Protocol
 
 import yaml
 from jsonschema import ValidationError
@@ -21,10 +19,6 @@ from .policy import policy_for_risk
 from .selector import ContextSelector, DeterministicSelector
 from .source import FileContextSource
 from .telemetry import instrument
-
-
-class ContextIntegrityChecker(Protocol):
-    def validate(self, harness_dir: Path, document: dict) -> dict[str, bool]: ...
 
 
 def _schema(document) -> None:
@@ -57,7 +51,7 @@ def _omitted(source: AuthoritativeContext) -> list[dict]:
     ]
 
 
-def _manifest(source: AuthoritativeContext, versions: dict, working: dict) -> dict:
+def _manifest(source: AuthoritativeContext, versions: dict, control: dict, working: dict) -> dict:
     groups = {
         "requirements": source.requirements,
         "invariants": source.invariants,
@@ -65,7 +59,16 @@ def _manifest(source: AuthoritativeContext, versions: dict, working: dict) -> di
         "findings": source.findings,
         "evidence": source.evidence,
     }
-    plan_source = {
+    sources = {}
+    for name, records in groups.items():
+        key = name + (".yaml" if name in {"requirements", "invariants"} else "/")
+        sources[name] = {
+            "loaded": versions["files"].get(key) is not None,
+            "hash": versions[f"{name}_hash"],
+            "total": len(records),
+            "included": len(control[name]) + len(working.get(name, ())),
+        }
+    sources["plan_reconciliation"] = {
         "loaded": source.plan is not None and source.plan_execution is not None,
         "hash": digest(
             {
@@ -76,39 +79,7 @@ def _manifest(source: AuthoritativeContext, versions: dict, working: dict) -> di
         "total": len((source.plan or {}).get("items", [])),
         "included": 0,
     }
-    return {
-        "candidate_boundary": "declared-control-artifacts",
-        "sources": {
-            **{
-            name: {
-                "loaded": versions["files"].get(
-                    name + (".yaml" if name in {"requirements", "invariants"} else "/")
-                )
-                is not None,
-                "hash": versions[f"{name}_hash"],
-                "total": len(records),
-                "included": (
-                    sum(r["priority"] == "must" for r in records)
-                    + len(working["requirements"])
-                    if name == "requirements"
-                    else sum(
-                        r["status"] == "ACCEPTED"
-                        and r.get("task_id") == source.task["task"]["id"]
-                        for r in records
-                    )
-                    + len(working["decisions"])
-                    if name == "decisions"
-                    else sum(r["status"] in OPEN_FINDING_STATUSES for r in records)
-                    + len(working["findings"])
-                    if name == "findings"
-                    else len(records)
-                ),
-            }
-            for name, records in groups.items()
-            },
-            "plan_reconciliation": plan_source,
-        },
-    }
+    return {"candidate_boundary": "declared-control-artifacts", "sources": sources}
 
 
 def resolve_reference(repo_root: Path, reference: dict) -> None:
@@ -305,7 +276,7 @@ def _check_document(source: AuthoritativeContext, document: dict, root: Path) ->
     )
     _same(
         document["manifest"],
-        _manifest(source, document["generated_from"], selected.working),
+        _manifest(source, document["generated_from"], expected, selected.working),
         "altered manifest",
     )
     _same(
@@ -323,7 +294,7 @@ def _check_document(source: AuthoritativeContext, document: dict, root: Path) ->
     }
 
 
-def _load_stable(harness_dir: Path, before: dict, workspace=None) -> AuthoritativeContext:
+def load_stable_context(harness_dir: Path, before: dict, workspace=None) -> AuthoritativeContext:
     from .read_scope import context_read_scope
 
     with context_read_scope(harness_dir, before):
@@ -332,34 +303,34 @@ def _load_stable(harness_dir: Path, before: dict, workspace=None) -> Authoritati
     return source
 
 
-def load_stable_context(
-    harness_dir: Path, before: dict, workspace=None
-) -> AuthoritativeContext:
-    """Public internal seam loading a freshness-verified authoritative Context."""
-    return _load_stable(harness_dir, before, workspace)
+def build_context(
+    harness_dir: Path, *, mode: str = "full", selector: ContextSelector | None = None,
+    workspace=None,
+) -> dict:
+    document, _ = build_context_with_source(
+        harness_dir, mode=mode, selector=selector, workspace=workspace,
+    )
+    return document
 
 
 @instrument('overhead', 'full_context_builds')
-def build_context(
-    harness_dir: Path, *, mode: str = "full", selector: ContextSelector | None = None,
-    _retain_source: Callable[[AuthoritativeContext], None] | None = None,
-    workspace=None,
-) -> dict:
+def build_context_with_source(
+    harness_dir: Path, *, mode: str, selector: ContextSelector | None = None, workspace=None,
+) -> tuple[dict, AuthoritativeContext]:
+    """Return the checked projection and the exact source used for expansion planning."""
     from harness.decision import ensure_decision_index
 
     ensure_decision_index(harness_dir)
     before = capture(harness_dir, workspace=workspace)
-    source = _load_stable(harness_dir, before, workspace)
-    document = _project_context(harness_dir, source, before, mode=mode, selector=selector)
+    source = load_stable_context(harness_dir, before, workspace)
+    document = project_context(harness_dir, source, before, mode=mode, selector=selector)
     _schema(document)
     _check(source, document, harness_dir.absolute().parent)
     require_fresh(before, capture(harness_dir, workspace=workspace))
-    if _retain_source is not None:
-        _retain_source(source)
-    return document
+    return document, source
 
 
-def _project_context(
+def project_context(
     harness_dir: Path, source: AuthoritativeContext, before: dict, *, mode: str,
     selector: ContextSelector | None = None,
 ) -> dict:
@@ -371,6 +342,7 @@ def _project_context(
         selected = (selector or DeterministicSelector()).select(
             deepcopy(source), policy, mode=mode
         )
+    control = build_control_core(source)
     document = deepcopy(
         {
             "version": 1,
@@ -378,28 +350,16 @@ def _project_context(
             "base_policy": policy_for_risk(source.task["risk"]),
             "policy": policy,
             "expansions": source.expansions,
-            "control": build_control_core(source),
+            "control": control,
             "working": selected.working,
             "references": source.references,
             "omitted": _omitted(source) + selected.omitted,
-            "manifest": _manifest(source, before, selected.working),
+            "manifest": _manifest(source, before, control, selected.working),
             "generated_from": before,
         }
     )
     document["context_hash"] = digest(document)
     return document
-
-
-def project_context(
-    harness_dir: Path,
-    source: AuthoritativeContext,
-    before: dict,
-    *,
-    mode: str,
-    selector: ContextSelector | None = None,
-) -> dict:
-    """Public internal seam for in-memory Context projection."""
-    return _project_context(harness_dir, source, before, mode=mode, selector=selector)
 
 
 @instrument('integrity_validate')
@@ -412,7 +372,7 @@ def validate_context(harness_dir: Path, document: dict, workspace=None) -> dict[
     _schema(document)
     before = capture(harness_dir, workspace=workspace)
     require_fresh(document["generated_from"], before)
-    source = _load_stable(harness_dir, before, workspace)
+    source = load_stable_context(harness_dir, before, workspace)
     result = _check(source, document, harness_dir.absolute().parent)
     require_fresh(before, capture(harness_dir, workspace=workspace))
     return result

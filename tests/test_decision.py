@@ -565,7 +565,7 @@ def test_generate_failure_does_not_leave_decision_reuse_active(decision_read_cas
         raise failure()
 
     monkeypatch.setattr(yaml, "safe_load", parse)
-    monkeypatch.setattr(store, "build_context", fail)
+    monkeypatch.setattr(store, "build_context_with_source", fail)
     with pytest.raises(failure):
         store.generate_context(root)
     assert injected == [True]

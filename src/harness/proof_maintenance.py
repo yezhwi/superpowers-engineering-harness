@@ -116,6 +116,31 @@ def _record(raw):
         _fail("PROOF_SOURCE_INVALID")
 
 
+def _receipt_record(raw: bytes, task_id: str | None) -> dict:
+    record = _record(raw)
+    if any(key in record and record[key] != task_id for key in ("task", "task_id")):
+        _fail("FINDING_TASK_MISMATCH")
+    return record
+
+
+def _sorted_required_tests(required: object) -> list[str]:
+    if (not isinstance(required, list) or not required
+            or any(not isinstance(test, str) or not test.strip() for test in required)
+            or len(set(required)) != len(required)):
+        _fail("RELATED_TEST_COVERAGE_MISSING")
+    return sorted(required, key=lambda value: value.encode("utf-8"))
+
+
+def _require_registered_pin(
+    registered: dict, name: str, snapshot: source_access.RegularFileSnapshot | None
+) -> None:
+    """Compare a caller's own observation with the registered bytes and file identity."""
+    if (snapshot is None or name not in registered["sources"]
+            or snapshot.content != registered["sources"][name]
+            or [snapshot.device, snapshot.inode] != registered["identities"].get(name)):
+        _fail("PROOF_HISTORY_CHANGED")
+
+
 def _evidence_snapshot(root: Path, reference: object):
     try:
         return _snapshot(root, reference)
@@ -180,16 +205,12 @@ def preview_terminal_proof(root: Path, fid: str, green_ref: str,
     if root.name != ".harness" or ".." in root.parts:
         _fail("PROOF_SOURCE_INVALID")
     try:
-        return _preview(root, fid, green_ref, closure_refs, reason)
+        return _preview_facts(root, fid, green_ref, closure_refs, reason)["result"]
     except (history.ProofHistoryError, EvidenceValidationError):
         raise
     except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
             ValidationError, workspace.WorkspaceError):
         _fail("PROOF_MAINTENANCE_INPUT_INVALID")
-
-
-def _preview(root, fid, green_ref, closure_refs, reason):
-    return _preview_facts(root, fid, green_ref, closure_refs, reason)["result"]
 
 
 def _require_preview_facts_unchanged(root, facts):
@@ -292,9 +313,7 @@ def _finding_observations(root, fid, *, operation_id=None):
         candidate = "FIRST"
         if "proof_maintenance" in finding:
             registered = history.validate_registered_history(root, finding, current_head=current.head)
-            if (registered["sources"]["current-task.yaml"] != task_snapshot.content
-                    or registered["identities"]["current-task.yaml"] != [task_snapshot.device, task_snapshot.inode]):
-                _fail("PROOF_HISTORY_CHANGED")
+            _require_registered_pin(registered, "current-task.yaml", task_snapshot)
             latest = registered["events"][-1]
             if (directory["state"] != "existing"
                     or [directory["device"], directory["inode"]] != latest["event"]["directory_identity"]):
@@ -314,15 +333,13 @@ def _finding_observations(root, fid, *, operation_id=None):
             if history._bounded_snapshot(read_root, name, limit) != original:
                 _fail("PROOF_HISTORY_CHANGED")
         if registered is not None:
-            for name, raw in registered["sources"].items():
+            for name in registered["sources"]:
                 if name.startswith("proof-maintenance/"):
                     observed = history.read_event_snapshot(root, name)
                 else:
                     limit = sys.maxsize if name == "current-task.yaml" else history._EVENT_BYTES
                     observed = history._bounded_snapshot(root, root / name, limit)
-                if (observed.content != raw
-                        or [observed.device, observed.inode] != registered["identities"][name]):
-                    _fail("PROOF_HISTORY_CHANGED")
+                _require_registered_pin(registered, name, observed)
         observed_node = target_identity()
         if _directory_before(root) != directory:
             _fail("PROOF_DIRECTORY_PRECONDITION_CHANGED")
@@ -374,12 +391,7 @@ def _preview_facts(root, fid, green_ref, closure_refs, reason, *, operation_id=N
     if not isinstance(task_id, str) or re.fullmatch(r"TASK-[0-9]+", task_id) is None:
         _fail("FINDING_TASK_MISMATCH")
     impact = document(read(root / "impact.yaml", limit=sys.maxsize))
-    required = impact["impact"]["required_tests"]
-    if (not isinstance(required, list) or not required
-            or any(not isinstance(test, str) or not test.strip() for test in required)
-            or len(set(required)) != len(required)):
-        _fail("RELATED_TEST_COVERAGE_MISSING")
-    required = sorted(required, key=lambda value: value.encode("utf-8"))
+    required = _sorted_required_tests(impact["impact"]["required_tests"])
 
     # Lookup only, even for B1b's supplied nonce. Target-aware C observations
     # must precede first binding in a separate caller, not become a B prefix.
@@ -404,9 +416,7 @@ def _preview_facts(root, fid, green_ref, closure_refs, reason, *, operation_id=N
         path, snapshot = _evidence_snapshot(root, reference)
         remember(path, snapshot)
         budget.add("evidence/" + path.name, snapshot)
-        record = _record(snapshot.content)
-        if any(key in record and record[key] != task_id for key in ("task", "task_id")):
-            _fail("FINDING_TASK_MISMATCH")
+        record = _receipt_record(snapshot.content, task_id)
         return _descriptor(path.name, record, snapshot), record, snapshot
 
     new_green, green_record, _ = receipt(green_ref)
@@ -437,11 +447,9 @@ def _preview_facts(root, fid, green_ref, closure_refs, reason, *, operation_id=N
         if (directory["state"] != "existing"
                 or [directory["device"], directory["inode"]] != rows[-1]["event"]["directory_identity"]):
             _fail("PROOF_DIRECTORY_PRECONDITION_CHANGED")
-        for name, raw in registered["sources"].items():
+        for name in registered["sources"]:
             snapshot = read(root / name, limit=sys.maxsize if name == "current-task.yaml" else history._EVENT_BYTES)
-            if (snapshot.content != raw
-                    or [snapshot.device, snapshot.inode] != registered["identities"][name]):
-                _fail("PROOF_HISTORY_CHANGED")
+            _require_registered_pin(registered, name, snapshot)
             if name.startswith(("evidence/", "proof-maintenance/")):
                 budget.add(name, snapshot)
         registration = rows[0]["event"]["registered_receipts"]
@@ -598,11 +606,10 @@ def _latest_request_observations(root: Path, fid: str, green_ref: str, closure_r
 
     # Seed this invocation's SAME budget with actual rereads, not fabricated
     # snapshots or a fresh allowance that ignores C1's historical payloads.
-    for name, raw in registered["sources"].items():
+    for name in registered["sources"]:
         limit = sys.maxsize if name == "current-task.yaml" else history._EVENT_BYTES
         snapshot = history._bounded_snapshot(root, root / name, limit)
-        if snapshot.content != raw or [snapshot.device, snapshot.inode] != registered["identities"][name]:
-            _fail("PROOF_HISTORY_CHANGED")
+        _require_registered_pin(registered, name, snapshot)
         remember(root / name, snapshot, limit=limit)
         if name.startswith(("evidence/", "proof-maintenance/")):
             budget.add(name, snapshot)
@@ -614,20 +621,14 @@ def _latest_request_observations(root: Path, fid: str, green_ref: str, closure_r
         required = impact["impact"]["required_tests"]
     except (KeyError, TypeError):
         _fail("PROOF_MAINTENANCE_INPUT_INVALID")
-    if (not isinstance(required, list) or not required
-            or any(not isinstance(test, str) or not test.strip() for test in required)
-            or len(set(required)) != len(required)):
-        _fail("RELATED_TEST_COVERAGE_MISSING")
-    required = sorted(required, key=lambda value: value.encode("utf-8"))
+    required = _sorted_required_tests(required)
     required_sha = _digest(history.canonical_json(required))
 
     def receipt(reference):
         path, snapshot = _evidence_snapshot(root, reference)
         remember(path, snapshot)
         budget.add("evidence/" + path.name, snapshot)
-        record = _record(snapshot.content)
-        if any(name in record and record[name] != candidate["finding"]["task_id"] for name in ("task", "task_id")):
-            _fail("FINDING_TASK_MISMATCH")
+        record = _receipt_record(snapshot.content, candidate["finding"]["task_id"])
         return {"ref": path.name, "sha256": _digest(snapshot.content), "record": record}
 
     green = receipt(green_ref)
@@ -642,9 +643,7 @@ def _latest_request_observations(root: Path, fid: str, green_ref: str, closure_r
         path = root / "evidence" / member["ref"]
         remember(path, member["snapshot"])
         budget.add("evidence/" + member["ref"], member["snapshot"])
-        record = _record(member["snapshot"].content)
-        if any(name in record and record[name] != candidate["finding"]["task_id"] for name in ("task", "task_id")):
-            _fail("FINDING_TASK_MISMATCH")
+        record = _receipt_record(member["snapshot"].content, candidate["finding"]["task_id"])
         closure.append({"ref": member["ref"], "sha256": member["sha256"], "record": record})
     records = [member["record"] for member in closure]
     context = {"current_head": current.head, "current_workspace": current.fingerprint}
@@ -736,11 +735,10 @@ def _prepared_publication_payloads(root: Path, first: dict, prepared) -> dict:
     for path, (read_root, limit, original) in current["sources"].items():
         if history._bounded_snapshot(read_root, path, limit) != original:
             _fail("PROOF_HISTORY_CHANGED")
-    for name, raw in carrier["sources"].items():
+    for name in carrier["sources"]:
         limit = history._EVENT_BYTES if name == "decisions/" + carrier["decision_id"] + ".yaml" else sys.maxsize
         observed = history._bounded_snapshot(root, root / name, limit)
-        if observed.content != raw or [observed.device, observed.inode] != carrier["identities"][name]:
-            _fail("PROOF_HISTORY_CHANGED")
+        _require_registered_pin(carrier, name, observed)
     if (source_access.members(root / "findings", "*.yaml") != current["finding_namespace"]
             or source_access.node_identity_beneath(root, root, node_kind="directory") != current["root_identity"]
             or workspace.snapshot(root.parent) != current["workspace"]):
@@ -859,11 +857,10 @@ def _validate_published_payloads(root: Path, first: dict, prepared, payloads: di
                 _fail("PROOF_HISTORY_CHANGED")
             if path.parent in (root / "evidence", root / "proof-maintenance"):
                 budget.add(path.relative_to(root).as_posix(), observed)
-        for name, raw in carrier["sources"].items():
+        for name in carrier["sources"]:
             limit = history._EVENT_BYTES if name == "decisions/" + carrier["decision_id"] + ".yaml" else sys.maxsize
             observed = history._bounded_snapshot(root, root / name, limit)
-            if observed.content != raw or [observed.device, observed.inode] != carrier["identities"][name]:
-                _fail("PROOF_HISTORY_CHANGED")
+            _require_registered_pin(carrier, name, observed)
         if (source_access.node_identity_beneath(root, root, node_kind="directory") != current["root_identity"]
                 or source_access.members(root / "findings", "*.yaml") != current["finding_namespace"]
                 or workspace.snapshot(root.parent) != current["workspace"]):
@@ -875,12 +872,8 @@ def _validate_published_payloads(root: Path, first: dict, prepared, payloads: di
     budget.add(event_ref, event_snapshot)
     impact = history._history_snapshot_document(current["sources"][root / "impact.yaml"][2].content,
                                                code="PROOF_MAINTENANCE_INPUT_INVALID")
-    required = impact["impact"]["required_tests"]
-    if (not isinstance(required, list) or not required
-            or any(not isinstance(test, str) or not test.strip() for test in required)
-            or len(set(required)) != len(required)):
-        _fail("RELATED_TEST_COVERAGE_MISSING")
-    required_sha = _digest(history.canonical_json(sorted(required, key=lambda value: value.encode("utf-8"))))
+    required = _sorted_required_tests(impact["impact"]["required_tests"])
+    required_sha = _digest(history.canonical_json(required))
 
     def receipt(reference):
         path, snapshot = _snapshot(root, reference)
@@ -888,9 +881,7 @@ def _validate_published_payloads(root: Path, first: dict, prepared, payloads: di
         if original is None or snapshot != original[2]:
             _fail("PROOF_HISTORY_CHANGED")
         budget.add("evidence/" + path.name, snapshot)
-        record = _record(snapshot.content)
-        if any(name in record and record[name] != finding["task_id"] for name in ("task", "task_id")):
-            _fail("FINDING_TASK_MISMATCH")
+        record = _receipt_record(snapshot.content, finding["task_id"])
         return _descriptor(path.name, record, snapshot), record
 
     green, green_record = receipt(finding["regression_test"]["green_evidence"])
@@ -938,10 +929,9 @@ def _validate_published_payloads(root: Path, first: dict, prepared, payloads: di
                                                     code="PROOF_MAINTENANCE_GRANT_INVALID")
     if accepted_raw != carrier["sources"]["decisions/" + carrier["decision_id"] + ".yaml"]:
         _fail("PROOF_MAINTENANCE_GRANT_INVALID")
-    for name, raw in registered["sources"].items():
+    for name in registered["sources"]:
         expected = event_snapshot if name == event_ref else current["sources"].get(root / name, (None, None, None))[2]
-        if expected is None or expected.content != raw or [expected.device, expected.inode] != registered["identities"][name]:
-            _fail("PROOF_HISTORY_CHANGED")
+        _require_registered_pin(registered, name, expected)
     original_pins()
     if (history.read_event_snapshot(root, event_ref) != event_snapshot
             or history.read_finding_snapshot(root, finding_path) != finding_snapshot):
@@ -996,13 +986,12 @@ def _request_observations(root: Path, fid: str, green_ref: str, closure_refs: tu
             _fail("PROOF_HISTORY_CHANGED")
     registered = classified["registered_history"]
     if registered is not None:
-        for name, raw in registered["sources"].items():
+        for name in registered["sources"]:
             limit = sys.maxsize if name == "current-task.yaml" else history._EVENT_BYTES
             observed_source = sources.get(root / name)
-            if (observed_source is None or observed_source[:2] != (root, limit)
-                    or observed_source[2].content != raw
-                    or [observed_source[2].device, observed_source[2].inode] != registered["identities"][name]):
+            if observed_source is None or observed_source[:2] != (root, limit):
                 _fail("PROOF_HISTORY_CHANGED")
+            _require_registered_pin(registered, name, observed_source[2])
     # Overlaps above are fixed to ORIGINAL C1 epoch. Other sources retain their
     # branch-original epoch. Reread all, never replace either epoch with new facts.
     for path, (read_root, limit, original) in sources.items():
@@ -1101,11 +1090,10 @@ def _publish_first_observations(root: Path, observed: dict, *, outcome) -> None:
         for records in (carrier, registered):
             if records is None:
                 continue
-            for name, raw in records["sources"].items():
+            for name in records["sources"]:
                 limit = sys.maxsize if name in {"current-task.yaml", "decisions/index.yaml"} else history._EVENT_BYTES
                 snapshot = history._bounded_snapshot(root, root / name, limit)
-                if snapshot.content != raw or [snapshot.device, snapshot.inode] != records["identities"][name]:
-                    _fail("PROOF_HISTORY_CHANGED")
+                _require_registered_pin(records, name, snapshot)
         if (source_access.members(root / "findings", "*.yaml") != classified["namespace"]
                 or source_access.node_identity_beneath(root, root, node_kind="directory") != classified["root_identity"]
                 or workspace.snapshot(root.parent) != classified["workspace"]):
@@ -1236,26 +1224,12 @@ def validate_terminal_proof(
         root, finding, current_head=current_head
     )
 
-    def _require_registered_pin(name: str, snap) -> None:
-        key = "evidence/" + name
-        if (
-            key not in registered["sources"]
-            or snap.content != registered["sources"][key]
-            or [snap.device, snap.inode] != registered["identities"].get(key)
-        ):
-            _fail("PROOF_HISTORY_CHANGED")
-
     # 2. Validate current GREEN strictly at current_head / current_workspace.
     green_path, green_snapshot = _evidence_snapshot(
         root, finding["regression_test"]["green_evidence"]
     )
-    _require_registered_pin(green_path.name, green_snapshot)
-    green_record = _record(green_snapshot.content)
-    if any(
-        key in green_record and green_record[key] != finding.get("task_id")
-        for key in ("task", "task_id")
-    ):
-        _fail("FINDING_TASK_MISMATCH")
+    _require_registered_pin(registered, "evidence/" + green_path.name, green_snapshot)
+    green_record = _receipt_record(green_snapshot.content, finding.get("task_id"))
     ev.validate_evidence(
         green_record,
         current_head=current_head,
@@ -1279,16 +1253,11 @@ def validate_terminal_proof(
         )
         for item in finding["closure_evidence"]["receipts"]:
             member_path, member_snap = _evidence_snapshot(root, item["ref"])
-            _require_registered_pin(member_path.name, member_snap)
+            _require_registered_pin(registered, "evidence/" + member_path.name, member_snap)
     else:
         closure_path, closure_snapshot = _evidence_snapshot(root, finding["evidence"])
-        _require_registered_pin(closure_path.name, closure_snapshot)
-        closure_record = _record(closure_snapshot.content)
-        if any(
-            key in closure_record and closure_record[key] != finding.get("task_id")
-            for key in ("task", "task_id")
-        ):
-            _fail("FINDING_TASK_MISMATCH")
+        _require_registered_pin(registered, "evidence/" + closure_path.name, closure_snapshot)
+        closure_record = _receipt_record(closure_snapshot.content, finding.get("task_id"))
         ev.validate_finding_closure_evidence(
             finding,
             closure_record,

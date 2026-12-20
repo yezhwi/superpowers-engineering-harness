@@ -82,6 +82,37 @@ def add_core_records(root):
     decision.accept(root, record["id"], "redis", "accepted_recommendation")
 
 
+@pytest.mark.parametrize('step', ['load_stable_context', 'project_context', 'context_paths'])
+def test_generation_propagates_public_context_failure(harness, monkeypatch, step):
+    from harness.context import integrity, store
+
+    def reject(*args, **kwargs):
+        raise ContextBuildError('CONTEXT_STALE', step)
+
+    monkeypatch.setattr(store if step == 'context_paths' else integrity, step, reject)
+    with pytest.raises(ContextBuildError, match=step):
+        store.generate_context(harness)
+    assert not (harness / 'context/current.yaml').exists()
+
+
+@pytest.mark.parametrize("mode", ["compact", "full"])
+def test_manifest_counts_match_projection_and_reject_rehashed_changes(harness, mode):
+    from harness.context.freshness import digest
+    from harness.context.integrity import build_context
+
+    add_core_records(harness)
+    document = build_context(harness, mode=mode)
+    sources = document["manifest"]["sources"]
+    for group in ("requirements", "invariants", "decisions", "findings", "evidence"):
+        assert sources[group]["included"] == len(document["control"][group]) + len(
+            document["working"].get(group, [])
+        )
+    sources["requirements"]["included"] += 1
+    document["context_hash"] = digest({k: v for k, v in document.items() if k != "context_hash"})
+    with pytest.raises(ContextBuildError, match="altered manifest"):
+        validate(harness, document)
+
+
 def test_generated_full_context_validates_without_writes(harness):
     add_core_records(harness)
     before = {str(p): p.read_bytes() for p in harness.rglob("*") if p.is_file()}

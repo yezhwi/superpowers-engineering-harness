@@ -1,21 +1,19 @@
 """Trusted Context projection dependencies must be explicitly reviewed."""
 
+import ast
 from pathlib import Path
 
 import pytest
+from dependency_closure import ADAPTERS, ALLOWED, _imports, assert_trusted_closure
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_current_trusted_closure_is_complete_and_direct_io_clean():
-    from harness.context.dependency_closure import assert_trusted_closure
-
     assert_trusted_closure(ROOT / "src/harness")
 
 
 def test_batch_helper_is_checked_and_only_named_storage_boundaries_are_adapters():
-    from harness.context.dependency_closure import ADAPTERS, ALLOWED
-
     assert "finding_closure" in ALLOWED
     assert "finding_closure" not in ADAPTERS
     assert {name for name in ADAPTERS if name.startswith("storage.")} == {
@@ -27,8 +25,6 @@ def test_batch_helper_is_checked_and_only_named_storage_boundaries_are_adapters(
 
 @pytest.mark.parametrize("entry", ["quality_gate", "finding_closure"])
 def test_new_storage_helper_still_requires_explicit_review(tmp_path, entry):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     (root / "storage").mkdir(parents=True)
     (root / "storage" / "unreviewed.py").write_text("def read(): return True\n")
@@ -39,8 +35,6 @@ def test_new_storage_helper_still_requires_explicit_review(tmp_path, entry):
 
 @pytest.mark.parametrize("operation", ["read_text", "exists"])
 def test_checked_batch_helper_cannot_use_direct_io(tmp_path, operation):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "finding_closure.py").write_text(
@@ -51,27 +45,13 @@ def test_checked_batch_helper_cannot_use_direct_io(tmp_path, operation):
         assert_trusted_closure(root, entries={"finding_closure"})
 
 
-def test_plan_reconciliation_is_reviewed_code_not_adapter():
-    from harness.context.dependency_closure import ADAPTERS, ALLOWED
-
-    assert "plan_reconciliation" in ALLOWED
-    assert "plan_reconciliation" not in ADAPTERS
-
-
-def test_plan_automation_is_reviewed_code_not_adapter():
-    from harness.context.dependency_closure import ADAPTERS, ALLOWED
-
-    assert "plan_automation" in ALLOWED
-    assert "plan_automation" not in ADAPTERS
+@pytest.mark.parametrize("module", ["plan_reconciliation", "plan_automation", "architecture_gate"])
+def test_domain_module_is_reviewed_code_not_adapter(module):
+    assert module in ALLOWED
+    assert module not in ADAPTERS
 
 
 def test_architecture_domain_and_store_are_reviewed_code_not_adapters():
-    from harness.context.dependency_closure import (
-        ADAPTERS,
-        ALLOWED,
-        assert_trusted_closure,
-    )
-
     assert {"architecture", "architecture_store"} <= ALLOWED
     assert not {"architecture", "architecture_store"} & set(ADAPTERS)
     assert_trusted_closure(
@@ -79,24 +59,11 @@ def test_architecture_domain_and_store_are_reviewed_code_not_adapters():
     )
 
 
-def test_architecture_gate_is_reviewed_code_not_adapter():
-    from harness.context.dependency_closure import ADAPTERS, ALLOWED
-
-    assert "architecture_gate" in ALLOWED
-    assert "architecture_gate" not in ADAPTERS
-
-
 def test_quality_gate_closure_accepts_plan_automation_source_access():
-    from harness.context.dependency_closure import assert_trusted_closure
-
     assert_trusted_closure(ROOT / "src/harness", entries={"quality_gate"})
 
 
 def test_gate_closure_does_not_import_cli_projection_modules():
-    import ast
-
-    from harness.context.dependency_closure import _imports
-
     root = ROOT / "src/harness"
     gate_imports = _imports(ast.parse((root / "quality_gate.py").read_text()), "quality_gate")
     reconciliation_imports = _imports(
@@ -109,8 +76,6 @@ def test_gate_closure_does_not_import_cli_projection_modules():
 
 
 def test_source_access_guarded_evidence_reads_are_accepted(tmp_path):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "plan_automation.py").write_text(
@@ -127,8 +92,6 @@ def test_source_access_guarded_evidence_reads_are_accepted(tmp_path):
 
 @pytest.mark.parametrize("operation", ["read_text", "glob"])
 def test_unguarded_evidence_reads_are_rejected(tmp_path, operation):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "plan_automation.py").write_text(
@@ -146,8 +109,6 @@ def test_unguarded_evidence_reads_are_rejected(tmp_path, operation):
 
 
 def test_unknown_helper_import_is_rejected(tmp_path):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "quality_gate.py").write_text(
@@ -162,8 +123,6 @@ def test_unknown_helper_import_is_rejected(tmp_path):
 
 @pytest.mark.parametrize("query", ["exists", "stat", "is_file"])
 def test_trusted_gate_direct_metadata_is_rejected(query, tmp_path):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "quality_gate.py").write_text(
@@ -174,8 +133,6 @@ def test_trusted_gate_direct_metadata_is_rejected(query, tmp_path):
 
 
 def test_declared_helper_with_direct_io_is_rejected(tmp_path):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "quality_gate.py").write_text("from .adapter import read\nread()\n")
@@ -189,8 +146,6 @@ def test_declared_helper_with_direct_io_is_rejected(tmp_path):
 
 
 def test_explicit_adapter_exception_requires_reason(tmp_path):
-    from harness.context.dependency_closure import assert_trusted_closure
-
     root = tmp_path / "harness"
     root.mkdir()
     (root / "adapter.py").write_text(
@@ -209,8 +164,6 @@ def test_explicit_adapter_exception_requires_reason(tmp_path):
 
 
 def test_proof_maintenance_and_plan_v3_modules_are_reviewed_code_not_adapters():
-    from harness.context.dependency_closure import ADAPTERS, ALLOWED
-
     reviewed = {
         "plan_lifecycle_publication",
         "plan_surface_append",

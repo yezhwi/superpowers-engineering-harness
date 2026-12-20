@@ -10,7 +10,7 @@ import yaml
 from harness.commands._common import (
     _cp,
     cp_harness_root,
-    cp_load_task,
+    cp_load_validated_task,
     cp_print,
 )
 from harness.commands._common import (
@@ -110,6 +110,22 @@ def cmd_plan_surface_preview(args) -> int:
     return 0
 
 
+def _plan_command_errors() -> tuple[type[Exception], ...]:
+    cp = _cp()
+    return (
+        cp.HarnessStateError,
+        OSError,
+        yaml.YAMLError,
+        cp.quality_gate.InvalidHarnessState,
+        cp.plan_reconciliation.PlanArtifactError,
+        cp.decision.DecisionError,
+        cp.evidence_validator.EvidenceValidationError,
+        cp.EvidenceReferenceError,
+        cp.source_access.ContextBuildError,
+        cp.workspace.WorkspaceError,
+    )
+
+
 @_publication_entry
 def cmd_plan_status(json_output: bool, verbose: bool = False) -> int:
     from harness import plan_reporting
@@ -118,10 +134,7 @@ def cmd_plan_status(json_output: bool, verbose: bool = False) -> int:
     plan = None
     assessment = None
     try:
-        task = cp_load_task(harness_dir)
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        task = cp_load_validated_task(harness_dir)
         report = _cp().plan_reconciliation.effective_plan_reconciliation(task)
         if report["enabled"]:
             plan, execution = _cp().plan_reconciliation.load_plan_artifacts(
@@ -144,24 +157,13 @@ def cmd_plan_status(json_output: bool, verbose: bool = False) -> int:
                 report = {**report, "items": []}
             else:
                 report = plan_reporting.with_verbose_items(report, plan, assessment)
-    except (
-        _cp().HarnessStateError,
-        OSError,
-        yaml.YAMLError,
-        _cp().quality_gate.InvalidHarnessState,
-        _cp().plan_reconciliation.PlanArtifactError,
-        _cp().decision.DecisionError,
-        _cp().evidence_validator.EvidenceValidationError,
-        _cp().EvidenceReferenceError,
-        _cp().source_access.ContextBuildError,
-        _cp().workspace.WorkspaceError,
-    ) as exc:
+    except _plan_command_errors() as exc:
         cp_print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
     if json_output:
         cp_print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
     else:
-        cp_print(_cp()._render_plan_status(report))
+        cp_print(_render_plan_status(report))
     return 0
 
 
@@ -171,28 +173,14 @@ def cmd_plan_sync_markdown(target: str) -> int:
 
     harness_dir = cp_harness_root()
     try:
-        task = cp_load_task(harness_dir)
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        task = cp_load_validated_task(harness_dir)
         changed = plan_markdown.sync_plan_markdown(
             harness_dir, _cp().Path.cwd(), task, target
         )
     except plan_markdown.PlanMarkdownError as exc:
         cp_print(exc.code, file=sys.stderr)
         return 1
-    except (
-        _cp().HarnessStateError,
-        OSError,
-        yaml.YAMLError,
-        _cp().quality_gate.InvalidHarnessState,
-        _cp().plan_reconciliation.PlanArtifactError,
-        _cp().decision.DecisionError,
-        _cp().evidence_validator.EvidenceValidationError,
-        _cp().EvidenceReferenceError,
-        _cp().source_access.ContextBuildError,
-        _cp().workspace.WorkspaceError,
-    ) as exc:
+    except _plan_command_errors() as exc:
         cp_print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
     cp_print("PLAN_MARKDOWN_UPDATED" if changed else "PLAN_MARKDOWN_UNCHANGED")
@@ -242,10 +230,7 @@ def cmd_plan_mutation(args) -> int:
         auto=getattr(args, "plan_auto", False),
     )
     try:
-        task = cp_load_task(harness_dir)
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        task = cp_load_validated_task(harness_dir)
         changed = _cp().plan_reconciliation.mutate_plan_execution(
             harness_dir, task, request
         )
@@ -253,18 +238,7 @@ def cmd_plan_mutation(args) -> int:
         cp_print(exc.code, file=sys.stderr)
         _cp()._print_next_step(exc.code, stream=sys.stderr)
         return 1
-    except (
-        _cp().HarnessStateError,
-        OSError,
-        yaml.YAMLError,
-        _cp().quality_gate.InvalidHarnessState,
-        _cp().plan_reconciliation.PlanArtifactError,
-        _cp().decision.DecisionError,
-        _cp().evidence_validator.EvidenceValidationError,
-        _cp().EvidenceReferenceError,
-        _cp().source_access.ContextBuildError,
-        _cp().workspace.WorkspaceError,
-    ) as exc:
+    except _plan_command_errors() as exc:
         cp_print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
     cp_print("PLAN_EXECUTION_UPDATED" if changed else "PLAN_EXECUTION_UNCHANGED")

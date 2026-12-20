@@ -60,18 +60,19 @@ def _architecture_mode(harness_dir: Path) -> str:
     return gate["gate"].get("architecture", {}).get("mode", "off")
 
 
-def _architecture_freeze_facts(
+def architecture_freeze_facts(
     harness_dir: Path,
-    task: dict,
+    task: dict | None,
     *,
     require_existing_v2: bool,
 ) -> alignment.ArchitectureFreezeFacts:
-    """Resolve facts after required-mode seal compatibility precheck."""
+    """Read mode once; diff only needs a task when architecture is required."""
     from harness.architecture import ArchitectureError, architecture_fingerprint
 
-    mode = _cp()._architecture_mode(harness_dir)
-    if mode == "off":
+    if _architecture_mode(harness_dir) == "off":
         return _cp().alignment.ArchitectureFreezeFacts("off", None, ())
+    if task is None:
+        task = cp_load_task(harness_dir)
     if require_existing_v2:
         sealed_path = harness_dir / "alignment-freeze.yaml"
         if not _cp().source_access.is_file(sealed_path):
@@ -106,15 +107,13 @@ def _architecture_freeze_facts(
 
 def _read_only_alignment_readiness(harness_dir: Path, task: dict, document: dict):
     """Return closure/seal diagnostics without bootstrap or artifact mutation."""
-    issues = _cp()._alignment_completeness_issues(harness_dir, task, document)
+    issues = _alignment_completeness_issues(harness_dir, task, document)
     decisions = _cp().decision.load_decisions(harness_dir)
     _cp().alignment.validate_freeze(document)
     sealed = harness_dir / "alignment-freeze.yaml"
     if not _cp().source_access.exists(sealed):
         return [*issues, _cp().alignment.AlignmentIssue("CONTRACT_CHANGED", "alignment.yaml")]
-    facts = _cp()._architecture_freeze_facts(
-        harness_dir, task, require_existing_v2=True
-    ) if _cp()._architecture_mode(harness_dir) == "required" else _cp().alignment.ArchitectureFreezeFacts("off", None, ())
+    facts = architecture_freeze_facts(harness_dir, task, require_existing_v2=True)
     impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
     return [
         *issues,
@@ -182,9 +181,9 @@ def _print_preflight_failure(blockers) -> None:
     )
     state = cp_load_task(cp_harness_root()).get("state")
     if authority is not None:
-        _cp()._print_authority_halt(authority.code)
+        _print_authority_halt(authority.code)
         cp_print(
-            f"Next: {_cp()._architecture_preflight_guidance(state, authority=True)}",
+            f"Next: {_architecture_preflight_guidance(state, authority=True)}",
             file=sys.stderr,
         )
         return
@@ -201,21 +200,18 @@ def _print_preflight_failure(blockers) -> None:
         cp_print(f"- {blocker.code}: {blocker.message}", file=sys.stderr)
     if architecture_blocked:
         cp_print(
-            f"Next: {_cp()._architecture_preflight_guidance(state, authority=False)}",
+            f"Next: {_architecture_preflight_guidance(state, authority=False)}",
             file=sys.stderr,
         )
 
 
 def _print_alignment_freeze_blocked(issues: list[alignment.AlignmentIssue]) -> None:
     """Print freeze rejection diagnostics without Guard directives."""
-    cp_print("ALIGNMENT_BLOCKED", file=sys.stderr)
-    for issue in issues:
-        cp_print(f"  {issue.subject_id or 'ALIGNMENT'}: {issue.code}", file=sys.stderr)
-    cp_print(f"Next: {_cp()._alignment_next_action(issues)}", file=sys.stderr)
+    _print_alignment_blocked(issues, freeze=True)
 
 
-def _print_alignment_blocked(issues: list[alignment.AlignmentIssue]) -> None:
-    authority = next(
+def _print_alignment_blocked(issues: list[alignment.AlignmentIssue], *, freeze: bool = False) -> None:
+    authority = None if freeze else next(
         (
             issue for issue in issues
             if issue.code == "OPEN_DECISION"
@@ -224,12 +220,12 @@ def _print_alignment_blocked(issues: list[alignment.AlignmentIssue]) -> None:
         None,
     )
     if authority:
-        _cp()._print_authority_halt(authority.code)
+        _print_authority_halt(authority.code)
     cp_print("ALIGNMENT_BLOCKED", file=sys.stderr)
     for issue in issues:
         cp_print(f"  {issue.subject_id or 'ALIGNMENT'}: {issue.code}", file=sys.stderr)
     if authority is None:
-        cp_print(f"Next: {_cp()._alignment_next_action(issues)}", file=sys.stderr)
+        cp_print(f"Next: {_alignment_next_action(issues)}", file=sys.stderr)
 
 
 def _cmd_align_init(harness_dir: Path, path: Path) -> int:
@@ -357,14 +353,12 @@ def _cmd_align_freeze(harness_dir: Path, path: Path, document: dict) -> int:
             raise _cp().alignment.AlignmentError("CONTEXT_STALE")
         task = cp_load_task(harness_dir)
         decisions = _cp().decision.load_decisions(harness_dir)
-        issues = _cp()._alignment_completeness_issues(harness_dir, task, document)
+        issues = _alignment_completeness_issues(harness_dir, task, document)
         if issues:
-            _cp()._print_alignment_freeze_blocked(issues)
+            _print_alignment_freeze_blocked(issues)
             return 1
         impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
-        facts = _cp()._architecture_freeze_facts(
-            harness_dir, task, require_existing_v2=False
-        )
+        facts = architecture_freeze_facts(harness_dir, task, require_existing_v2=False)
         document["freeze"] = {
             "frozen": True,
             "frozen_at": datetime.datetime.now(datetime.UTC).isoformat(),
@@ -433,21 +427,19 @@ def _cmd_align_status(harness_dir: Path, document: dict) -> int:
         cp_print("Freeze: UNFROZEN")
         return 0
     try:
-        issues = _cp()._read_only_alignment_readiness(
-            harness_dir, cp_load_task(harness_dir), document
-        )
+        issues = _read_only_alignment_readiness(harness_dir, cp_load_task(harness_dir), document)
     except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
         frozen_hash = document["freeze"].get("contract_hash")
         if (
             frozen_hash and frozen_hash != _cp().alignment.contract_hash(document)
         ) or str(exc) == "CONTRACT_CHANGED":
-            _cp()._print_authority_halt("CONTRACT_CHANGED")
+            _print_authority_halt("CONTRACT_CHANGED")
         cp_print("Alignment: BLOCKED")
         cp_print(str(exc), file=sys.stderr)
         return 1
     if issues:
         cp_print("Alignment: BLOCKED")
-        _cp()._print_alignment_blocked(issues)
+        _print_alignment_blocked(issues)
         return 1
     cp_print("Alignment: READY")
     cp_print("Freeze: FROZEN")
@@ -467,16 +459,16 @@ def _cmd_align_diff(harness_dir: Path, document: dict) -> int:
             decisions=decisions,
             boundary_refs=_cp().current_boundary_refs(document, impact.get("impact", {})),
             bootstrap_legacy_off=False,
-            architecture_facts=_cp()._architecture_freeze_facts(
-                harness_dir, cp_load_task(harness_dir), require_existing_v2=True
-            ) if _cp()._architecture_mode(harness_dir) == "required" else _cp().alignment.ArchitectureFreezeFacts("off", None, ()),
+            architecture_facts=architecture_freeze_facts(
+                harness_dir, None, require_existing_v2=True
+            ),
         )
     except _cp().alignment.AlignmentError as exc:
         stored = document["freeze"].get("contract_hash")
         if (
             stored and stored != _cp().alignment.contract_hash(document)
         ) or str(exc) == "CONTRACT_CHANGED":
-            _cp()._print_authority_halt("CONTRACT_CHANGED")
+            _print_authority_halt("CONTRACT_CHANGED")
             return 1
         cp_print(str(exc), file=sys.stderr)
         return 1
@@ -487,7 +479,7 @@ def _cmd_align_diff(harness_dir: Path, document: dict) -> int:
     cp_print(f"Frozen: {document['freeze']['contract_hash']}")
     cp_print(f"Current: {current}")
     if issues:
-        _cp()._print_alignment_blocked(issues)
+        _print_alignment_blocked(issues)
         return 1
     return 0
 
@@ -495,21 +487,21 @@ def _cmd_align_diff(harness_dir: Path, document: dict) -> int:
 def _cmd_align_check(harness_dir: Path, document: dict) -> int:
     task = cp_load_task(harness_dir)
     try:
-        issues = _cp()._read_only_alignment_readiness(harness_dir, task, document)
+        issues = _read_only_alignment_readiness(harness_dir, task, document)
     except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
         code = str(exc)
         frozen_hash = document["freeze"].get("contract_hash")
         changed = bool(frozen_hash and frozen_hash != _cp().alignment.contract_hash(document))
         label = "CONTRACT_CHANGED" if changed or code == "CONTRACT_CHANGED" else "ALIGNMENT_FREEZE_INVALID"
         if label == "CONTRACT_CHANGED":
-            _cp()._print_authority_halt(label)
+            _print_authority_halt(label)
         cp_print("ALIGNMENT_BLOCKED", file=sys.stderr)
         cp_print(f"  {label}: {exc}", file=sys.stderr)
         if label != "CONTRACT_CHANGED":
             cp_print("Next: repair alignment.yaml, then harness align check", file=sys.stderr)
         return 1
     if issues:
-        _cp()._print_alignment_blocked(issues)
+        _print_alignment_blocked(issues)
         return 1
     cp_print("ALIGNMENT_READY")
     return 0
@@ -581,7 +573,7 @@ def cmd_decision(args) -> int:
     harness_dir = cp_harness_root()
     try:
         if args.decision_command == "propose":
-            record = _cp().decision.propose(harness_dir, _cp()._decision_document(args))
+            record = _cp().decision.propose(harness_dir, _decision_document(args))
         elif args.decision_command == "accept":
             record = _cp().decision.load_decision(harness_dir, args.id)
             source = args.source or (
@@ -594,7 +586,7 @@ def cmd_decision(args) -> int:
             record = _cp().decision.reject(harness_dir, args.id, args.reason)
         elif args.decision_command == "supersede":
             _, record = _cp().decision.supersede(
-                harness_dir, args.id, _cp()._decision_document(args)
+                harness_dir, args.id, _decision_document(args)
             )
         elif args.decision_command == "reindex":
             _cp().decision.reindex(harness_dir)

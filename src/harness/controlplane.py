@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
 from harness import (
     alignment,
     architecture_store,
-    benchmark,
     collect_evidence,
     complexity,
     decision,
@@ -77,6 +77,29 @@ from harness.transaction_recovery import (
     PublicationAdmissionError,
     publication_admission,
 )
+
+if TYPE_CHECKING:
+    from harness import benchmark
+    from harness.preflight import PreflightRequest
+
+
+def __getattr__(name: str):
+    if name == "benchmark":
+        from harness import benchmark
+
+        return benchmark
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def cmd_evidence_plan(
+    json_output: bool, *, preflight_request: PreflightRequest | None = None
+) -> int:
+    """Keep legacy hooks lazy so root and output failures stay in command scope."""
+    from harness.commands import tasks_impact
+
+    return tasks_impact.cmd_evidence_plan(
+        json_output, preflight_request=preflight_request, harness_dir=harness_root, emit=cp_print
+    )
 
 
 def harness_root() -> Path:
@@ -468,7 +491,6 @@ def gate_pass(harness_dir: Path) -> bool:
 from harness.commands.alignment_contracts import (  # noqa: E402
     _alignment_completeness_issues,
     _alignment_next_action,
-    _architecture_freeze_facts,
     _architecture_mode,
     _architecture_preflight_guidance,
     _decision_document,
@@ -480,6 +502,9 @@ from harness.commands.alignment_contracts import (  # noqa: E402
     cmd_align,
     cmd_decision,
     cmd_interface,
+)
+from harness.commands.alignment_contracts import (  # noqa: E402
+    architecture_freeze_facts as _architecture_freeze_facts,
 )
 from harness.commands.findings_contracts import (  # noqa: E402
     _FINDING_TRANSITIONS,
@@ -541,7 +566,6 @@ from harness.commands.tasks_impact import (  # noqa: E402
     _render_task_prune_result,
     authorization_granted,
     cmd_authorize,
-    cmd_evidence_plan,
     cmd_impact,
     cmd_impact_migrate_scope,
     cmd_impact_reconcile,

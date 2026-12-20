@@ -203,6 +203,21 @@ def test_preview_preserves_raw_reason_and_writes_no_control_or_private_files(ter
     assert not (root / "proof-maintenance").exists()
 
 
+@pytest.mark.parametrize("required", [None, [], [" "], [1], ["same", "same"]])
+def test_preview_refuses_invalid_required_tests_without_writes(terminal_candidate, required):
+    from harness.proof_history import ProofHistoryError
+
+    root, green, closure, _ = terminal_candidate
+    path = root / "impact.yaml"
+    impact = yaml.safe_load(path.read_bytes())
+    impact["impact"]["required_tests"] = required
+    path.write_text(yaml.safe_dump(impact, sort_keys=False))
+    before = tree_snapshot(root)
+    with pytest.raises(ProofHistoryError, match="^RELATED_TEST_COVERAGE_MISSING$"):
+        preview(root, green, closure, reason="Reject invalid current test obligations")
+    assert tree_snapshot(root) == before
+
+
 @pytest.mark.parametrize("reason", [None, "", " \t\n", 123])
 def test_invalid_reason_is_rejected_without_any_write(terminal_candidate, reason):
     root, green, closure, _ = terminal_candidate

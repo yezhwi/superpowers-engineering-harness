@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from itertools import chain
 from typing import TYPE_CHECKING
 
 import yaml
@@ -14,12 +15,15 @@ from harness.commands._common import (
     cp_harness_root,
     cp_impact,
     cp_load_task,
+    cp_load_validated_task,
     cp_print,
     cp_save_task,
+    cp_validate_task,
 )
 from harness.commands._common import (
     publication_entry as _publication_entry,
 )
+from harness.commands.alignment_contracts import architecture_freeze_facts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -88,22 +92,26 @@ def _record_contract_change(
     )
 
 
-def _specifying_contract_admission(harness_dir: Path, task: dict) -> list[str]:
-    """Return deterministic pre-PLANNED contract diagnostics."""
+def _load_admission_contracts(harness_dir: Path) -> tuple[dict, dict]:
     requirements_path = harness_dir / "requirements.yaml"
     invariants_path = harness_dir / "invariants.yaml"
     requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8"))
     invariants = yaml.safe_load(invariants_path.read_text(encoding="utf-8"))
     _cp().quality_gate.validate_schema(requirements, "requirement.schema.json", requirements_path)
     _cp().quality_gate.validate_schema(invariants, "invariant.schema.json", invariants_path)
+    return requirements, invariants
+
+
+def _specifying_contract_admission(harness_dir: Path, task: dict) -> list[str]:
+    """Return deterministic pre-PLANNED contract diagnostics."""
+    requirements, invariants = _load_admission_contracts(harness_dir)
     document = _cp().alignment.load_alignment(harness_dir)
     issues = _cp()._alignment_completeness_issues(harness_dir, task, document, requirements)
     diagnostics = [f"{issue.subject_id or 'ALIGNMENT'}: {issue.code}" for issue in issues]
-    for records, key in ((requirements["requirements"], "test_plan"), (invariants["invariants"], "test_plan")):
-        for record in records:
-            for case in record.get(key, {}).get("cases", []):
-                if case.get("strategy") != "manual" and not case.get("tests"):
-                    diagnostics.append(f"{record['id']}/{case['id']}: TEST_BINDING_REQUIRED")
+    for record in chain(requirements["requirements"], invariants["invariants"]):
+        for case in record.get("test_plan", {}).get("cases", []):
+            if case.get("strategy") != "manual" and not case.get("tests"):
+                diagnostics.append(f"{record['id']}/{case['id']}: TEST_BINDING_REQUIRED")
     return diagnostics
 
 
@@ -133,10 +141,7 @@ def _guard_implementing_to_verifying(
         impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
         decisions = _cp().decision.load_decisions(harness_dir)
         current_refs = _cp().current_boundary_refs(document, impact.get("impact", {}))
-        mode = _cp()._architecture_mode(harness_dir)
-        facts = _cp()._architecture_freeze_facts(
-            harness_dir, task, require_existing_v2=mode == "required"
-        )
+        facts = architecture_freeze_facts(harness_dir, task, require_existing_v2=True)
         sealed_path = harness_dir / "alignment-freeze.yaml"
         if not _cp().source_access.exists(sealed_path):
             _cp().alignment.validate_sealed_freeze(
@@ -144,7 +149,7 @@ def _guard_implementing_to_verifying(
                 document,
                 decisions=decisions,
                 boundary_refs=_cp().legacy_boundary_baseline(document),
-                bootstrap_legacy_off=mode == "off",
+                bootstrap_legacy_off=facts.mode == "off",
                 architecture_facts=facts,
             )
         drift = _cp().alignment.sealed_freeze_drift(
@@ -157,7 +162,7 @@ def _guard_implementing_to_verifying(
         )
         if drift:
             for issue in drift:
-                _cp()._record_contract_change(
+                _record_contract_change(
                     harness_dir,
                     task,
                     document,
@@ -194,7 +199,7 @@ def _handle_verifying_alignment_error(harness_dir: Path, task: dict, exc: Except
     stored = freeze.get("contract_hash")
     changed = bool(stored and stored != _cp().alignment.contract_hash(document))
     if changed or str(exc) == "CONTRACT_CHANGED":
-        _cp()._record_contract_change(
+        _record_contract_change(
             harness_dir,
             task,
             document,
@@ -260,29 +265,23 @@ def _guard_classified_fast_entry(harness_dir: Path, task: dict) -> int | None:
     return None
 
 
+def _test_plan_diagnostics(requirements: dict, invariants: dict) -> list[str]:
+    return [
+        f"{issue.requirement_id or issue.invariant_id or 'TEST_PLAN'}: {issue.code}"
+        for issue in _cp().test_plan.validate_test_plan(requirements, invariants)
+    ]
+
+
 def _guard_planned_standard_admission(harness_dir: Path, task: dict) -> int | None:
-    requirements_path = harness_dir / "requirements.yaml"
-    invariants_path = harness_dir / "invariants.yaml"
     try:
-        requirements = yaml.safe_load(requirements_path.read_text(encoding="utf-8"))
-        invariants = yaml.safe_load(invariants_path.read_text(encoding="utf-8"))
-        _cp().quality_gate.validate_schema(
-            requirements, "requirement.schema.json", requirements_path
-        )
-        _cp().quality_gate.validate_schema(
-            invariants, "invariant.schema.json", invariants_path
-        )
-        issues = _cp().test_plan.validate_test_plan(requirements, invariants)
+        requirements, invariants = _load_admission_contracts(harness_dir)
+        diagnostics = _test_plan_diagnostics(requirements, invariants)
     except _cp()._EXPECTED_COMMAND_ERRORS as exc:
+        diagnostics = [f"TEST_PLAN_SCHEMA_INVALID: {exc}"]
+    if diagnostics:
         cp_print("TEST_PLAN_BLOCKED", file=sys.stderr)
-        cp_print(f"  TEST_PLAN_SCHEMA_INVALID: {exc}", file=sys.stderr)
-        cp_print("Next: harness check admission", file=sys.stderr)
-        return 1
-    if issues:
-        cp_print("TEST_PLAN_BLOCKED", file=sys.stderr)
-        for issue in issues:
-            subject = issue.requirement_id or issue.invariant_id or "TEST_PLAN"
-            cp_print(f"  {subject}: {issue.code}", file=sys.stderr)
+        for diagnostic in diagnostics:
+            cp_print(f"  {diagnostic}", file=sys.stderr)
         cp_print("Next: harness check admission", file=sys.stderr)
         return 1
     if (code := _guard_planned_alignment(harness_dir, task, requirements)) is not None:
@@ -335,10 +334,7 @@ def _guard_planned_alignment(harness_dir: Path, task: dict, requirements: dict) 
     try:
         _cp().alignment.validate_freeze(alignment_document)
         impact = yaml.safe_load(_cp().source_access.read_text(harness_dir / "impact.yaml"))
-        mode = _cp()._architecture_mode(harness_dir)
-        facts = _cp()._architecture_freeze_facts(
-            harness_dir, task, require_existing_v2=mode == "required"
-        )
+        facts = architecture_freeze_facts(harness_dir, task, require_existing_v2=True)
         _cp().alignment.validate_sealed_freeze(
             harness_dir,
             alignment_document,
@@ -346,7 +342,7 @@ def _guard_planned_alignment(harness_dir: Path, task: dict, requirements: dict) 
             boundary_refs=_cp().current_boundary_refs(
                 alignment_document, impact.get("impact", {})
             ),
-            bootstrap_legacy_off=mode == "off",
+            bootstrap_legacy_off=facts.mode == "off",
             architecture_facts=facts,
         )
     except (_cp().alignment.AlignmentError, _cp().decision.DecisionError, ValueError) as exc:
@@ -479,7 +475,7 @@ def _guard_edge_contract_gates(
         return _guard_converged_to_done(harness_dir)
     if current == "SPECIFYING" and target == "PLANNED":
         try:
-            diagnostics = _cp()._specifying_contract_admission(harness_dir, task)
+            diagnostics = _specifying_contract_admission(harness_dir, task)
         except _cp()._EXPECTED_COMMAND_ERRORS as exc:
             cp_print(f"CONTRACT_ADMISSION_INVALID: {exc}", file=sys.stderr)
             return 1
@@ -576,9 +572,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         return 2
     # Reject malformed task identity/state before any business logic fires.
     try:
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        cp_validate_task(harness_dir, task)
     except _cp()._EXPECTED_COMMAND_ERRORS as exc:
         cp_print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
@@ -598,7 +592,7 @@ def cmd_transition(target: str, *, reason: str | None = None) -> int:
         )
     ) is not None:
         return code
-    if target not in _cp().state_machine.STATES or current not in _cp().state_machine.STATES:
+    if current not in _cp().state_machine.STATES:
         cp_print(
             f"unknown state (current={current!r}, target={target!r})", file=sys.stderr
         )
@@ -628,9 +622,7 @@ def cmd_resume() -> int:
         cp_print("resume requires state BLOCKED", file=sys.stderr)
         return 1
     try:
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        cp_validate_task(harness_dir, task)
         records = task.get("gate", {}).get("blocked_by", [])
         blockers = [GateBlocker(**record) for record in records]
         target = select_recovery(blockers)
@@ -652,10 +644,7 @@ def cmd_check_admission() -> int:
     harness_dir = cp_harness_root()
     diagnostics: list[str] = []
     try:
-        task = cp_load_task(harness_dir)
-        _cp().quality_gate.validate_schema(
-            task, "task.schema.json", harness_dir / "current-task.yaml"
-        )
+        task = cp_load_validated_task(harness_dir)
     except (_cp().HarnessStateError, OSError, yaml.YAMLError, _cp().quality_gate.InvalidHarnessState) as exc:
         cp_print(f"INVALID_HARNESS_STATE: {exc}", file=sys.stderr)
         return 2
@@ -678,9 +667,7 @@ def cmd_check_admission() -> int:
         except (OSError, yaml.YAMLError, _cp().quality_gate.InvalidHarnessState) as exc:
             diagnostics.append(f"TEST_PLAN_SCHEMA_INVALID: {name}: {exc}")
     if requirements is not None and invariants is not None:
-        for issue in _cp().test_plan.validate_test_plan(requirements, invariants):
-            subject = issue.requirement_id or issue.invariant_id or "TEST_PLAN"
-            diagnostics.append(f"{subject}: {issue.code}")
+        diagnostics.extend(_test_plan_diagnostics(requirements, invariants))
     try:
         document = _cp().alignment.load_alignment(harness_dir)
         for issue in _cp()._alignment_completeness_issues(

@@ -1273,7 +1273,11 @@ def _usage_attempts(row: dict, mode: str) -> list[dict]:
     )
 
 
-def compare_benchmarks(fixtures: Path, baseline: Path, adaptive: Path) -> dict:
+def compare_benchmarks(
+    fixtures: Path, baseline: Path, adaptive: Path, *, include_acceptance: bool = False
+) -> dict:
+    """Optionally score acceptance against the same inputs used for comparison."""
+    fixture_rows = []
     rows = []
     for path in sorted(fixtures.glob("*.yaml")):
         fixture = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -1283,6 +1287,8 @@ def compare_benchmarks(fixtures: Path, baseline: Path, adaptive: Path) -> dict:
             or not isinstance(fixture.get("required_correctness"), list)
         ):
             raise ValueError(f"BENCHMARK_FIXTURE_INVALID: {path}")
+        if include_acceptance:
+            fixture_rows.append(fixture)
         fid = fixture["id"]
         before_data = _artifact_data(baseline / f"{fid}.json", fid, "baseline")
         after_data = _artifact_data(adaptive / f"{fid}.json", fid, "adaptive")
@@ -1346,7 +1352,7 @@ def compare_benchmarks(fixtures: Path, baseline: Path, adaptive: Path) -> dict:
         if "CORRECTNESS_REGRESSION" in statuses
         else ("INCONCLUSIVE" if "INCONCLUSIVE" in statuses else "CORRECTNESS_PRESERVED")
     )
-    return {
+    report = {
         "overall": overall,
         "fixtures": rows,
         "metrics": {
@@ -1359,6 +1365,9 @@ def compare_benchmarks(fixtures: Path, baseline: Path, adaptive: Path) -> dict:
         },
         "experiment": _experiment_verdict(rows),
     }
+    if include_acceptance:
+        report["acceptance"] = evaluate_acceptance(report, fixture_rows)
+    return report
 
 
 def evaluate_acceptance(report: dict, fixtures: list[dict]) -> dict:

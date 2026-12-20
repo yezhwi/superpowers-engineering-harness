@@ -81,7 +81,7 @@ def retirement(root, *, operation='RETIRE', selected='local', empty=False, plan=
 def test_fast_scope_replay_captures_plan_guard_without_enabling_execution(harness, operation, plan_state):
     """Break caught: selected scope replay probes Plan outside captured source authority."""
     from harness.context.freshness import capture
-    from harness.context.integrity import _load_stable
+    from harness.context.integrity import load_stable_context
 
     retirement(harness, operation=operation)
     test_context_builder._write_matching_seal(harness, alignment.load_alignment(harness))
@@ -92,7 +92,7 @@ def test_fast_scope_replay_captures_plan_guard_without_enabling_execution(harnes
     assert scope_codes(harness) == set()  # Grant/Plan fixture valid before testing scoped read.
     before = tree_bytes(harness)
     versions = capture(harness)
-    source = _load_stable(harness, versions)
+    source = load_stable_context(harness, versions)
     assert not {blocker.code for blocker in source.gate.blockers if blocker.code.startswith('TEST_SCOPE_')}
     assert source.plan is None and source.plan_execution is None
     assert versions['plan_hash'] is None and versions['plan_execution_hash'] is None
@@ -174,7 +174,7 @@ def test_migration_only_selection_does_not_enroll_fast_plan_guard(harness):
 @pytest.mark.parametrize('initial', ['absent', 'present'])
 def test_captured_scope_plan_change_rejects_stale_source_load(harness, initial):
     from harness.context.freshness import capture
-    from harness.context.integrity import _load_stable
+    from harness.context.integrity import load_stable_context
     from harness.context.model import ContextBuildError
 
     retirement(harness)
@@ -185,7 +185,7 @@ def test_captured_scope_plan_change_rejects_stale_source_load(harness, initial):
     before = capture(harness)
     write_yaml(path, {'version': 1, 'items': [{'id': 'P-999', 'intent': 'After'}]})
     with pytest.raises(ContextBuildError, match='CONTEXT_STALE'):
-        _load_stable(harness, before)
+        load_stable_context(harness, before)
 
 
 def test_fast_first_retirement_keeps_guard_source_through_real_context_publication(harness):

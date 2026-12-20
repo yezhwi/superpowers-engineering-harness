@@ -1,7 +1,6 @@
 """Canonical implementation-plan fingerprinting and reconciliation helpers."""
 
 import hashlib
-import json
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -13,7 +12,11 @@ from jsonschema import ValidationError
 from . import plan_automation
 from .blockers import GateBlocker
 from .collect_evidence import command_covers_test, record_covers_test
-from .evidence_validator import EvidenceStatus, project_evidence
+from .evidence_validator import (
+    EvidenceStatus,
+    EvidenceValidationError,
+    project_evidence,
+)
 from .paths import EvidenceReferenceError, evidence_path
 from .plan_execution import (
     PlanExecutionError,
@@ -21,6 +24,7 @@ from .plan_execution import (
     append_plan_transition,
     replay_plan_execution,
 )
+from .plan_execution import semantic_plan_fingerprint as plan_fingerprint
 from .schema_resources import validate_resource
 from .transaction import atomic_write
 from .transaction_recovery import publication_admission
@@ -29,29 +33,6 @@ from .workspace import (
     protected_paths_fingerprint,
 )
 from .workspace import snapshot as workspace_snapshot
-
-_OPTIONAL_ITEM_LISTS = (
-    "requirement_refs",
-    "test_case_refs",
-    "invariant_refs",
-    "surfaces",
-)
-
-
-def plan_fingerprint(plan: dict) -> str:
-    """Return stable digest for semantic plan content, excluding execution state."""
-    items = []
-    for item in plan["items"]:
-        normalized = {"id": item["id"], "intent": item["intent"]}
-        normalized.update({name: item.get(name, []) for name in _OPTIONAL_ITEM_LISTS})
-        items.append(normalized)
-    payload = json.dumps(
-        {"version": plan["version"], "items": items},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 class PlanArtifactError(ValueError):
@@ -414,17 +395,6 @@ def _blocker(issue: PlanIssue, *, source: str | None = None) -> GateBlocker:
     )
 
 
-def _fresh_item_evidence(harness_dir: Path, references: list[str], head: str, workspace: str) -> bool:
-    try:
-        return all(
-            project_evidence(evidence_path(harness_dir, reference), head, workspace).status
-            is EvidenceStatus.FRESH
-            for reference in references
-        )
-    except EvidenceReferenceError:
-        return False
-
-
 def _latest_receipt_matches(
     harness_dir: Path,
     record: dict,
@@ -463,84 +433,46 @@ def _latest_receipt_matches(
     return True
 
 
-def _qualified_cases(harness_dir: Path) -> dict[str, dict]:
-    from harness import source_access
-
-    cases: dict[str, dict] = {}
-    for filename, key, schema_name in (
-        ("requirements.yaml", "requirements", "requirement.schema.json"),
-        ("invariants.yaml", "invariants", "invariant.schema.json"),
-    ):
-        path = harness_dir / filename
-        try:
-            document = yaml.safe_load(source_access.read_text(path, encoding="utf-8"))
-        except FileNotFoundError:
-            continue
-        except (OSError, UnicodeError, yaml.YAMLError) as exc:
-            raise PlanArtifactError(f"PLAN_SOURCE_INVALID: {path}") from exc
-        try:
-            validate_resource(schema_name, document)
-        except ValidationError as exc:
-            raise PlanArtifactError(f"PLAN_SOURCE_INVALID: {path}") from exc
-        for record in document[key]:
-            cases[record["id"]] = {
-                case["id"]: case
-                for case in (record.get("test_plan") or {}).get("cases", [])
-            }
-    return cases
-
-
-def _manual_cases_are_covered(
-    harness_dir: Path,
-    test_case_refs: list[str],
-    evidence_refs: list[str],
-    qualified_cases: dict[str, dict],
-    head: str,
-    workspace: str,
-) -> bool:
-    records = [
-        project_evidence(evidence_path(harness_dir, reference), head, workspace).record
-        for reference in evidence_refs
-    ]
-    for reference in test_case_refs:
-        parent, case_id = reference.split("/", 1)
-        case = qualified_cases[parent][case_id]
-        if case.get("strategy") == "manual" and not any(
-            case_id in (record or {}).get("covered_test_cases", [])
-            for record in records
-        ):
-            return False
-    return True
-
-
-def _missing_automated_case_nodes(
-    harness_dir: Path,
-    test_case_refs: list[str],
-    evidence_refs: list[str],
-    qualified_cases: dict[str, dict],
-    head: str,
-    workspace: str,
-) -> list[tuple[str, str]]:
+def _item_proof_issue(
+    harness_dir: Path, test_case_refs: list[str], evidence_refs: list[str],
+    qualified_cases: dict[str, dict], head: str, workspace: str,
+) -> str | None:
+    """Check coverage against the same records that passed freshness for this item."""
+    if not evidence_refs:
+        return "complete test item lacks item-owned evidence"
     records = []
-    missing = []
-    records = [
-        project_evidence(evidence_path(harness_dir, reference), head, workspace).record
-        for reference in evidence_refs
-    ]
+    stale = "item-owned evidence is missing or stale"
+    try:
+        for ref in evidence_refs:
+            projection = project_evidence(evidence_path(harness_dir, ref), head, workspace)
+            if projection.status is not EvidenceStatus.FRESH or projection.record is None:
+                return stale
+            records.append(projection.record)
+    except EvidenceReferenceError:
+        return stale
+
+    automated = []
     for reference in test_case_refs:
         parent, case_id = reference.split("/", 1)
         case = qualified_cases[parent][case_id]
         if case.get("strategy") == "manual":
-            continue
-        for node_id in case.get("tests", []):
+            if not any(case_id in r.get("covered_test_cases", []) for r in records):
+                return "manual case lacks item-owned coverage"
+        else:
+            automated.append((reference, case))
+
+    missing = []
+    for reference, case in automated:
+        for node in case.get("tests", []):
             if not any(
-                record
-                and record_covers_test(record, node_id)
-                and command_covers_test(record.get("command") or "", node_id)
+                record_covers_test(record, node)
+                and command_covers_test(record.get("command") or "", node)
                 for record in records
             ):
-                missing.append((reference, node_id))
-    return missing
+                missing.append(f"{reference} -> {node}")
+    if missing:
+        return "automated case lacks item-owned node coverage: " + ", ".join(missing)
+    return None
 
 
 
@@ -626,7 +558,10 @@ def _validate_p0_projection(
         for record in load_decisions(harness_dir)
         if record["task_id"] == task_id and record["status"] == "ACCEPTED"
     }
-    qualified_cases = _qualified_cases(harness_dir)
+    try:
+        qualified_cases = plan_automation.load_qualified_cases(harness_dir)
+    except EvidenceValidationError as exc:
+        raise PlanArtifactError(str(exc)) from exc
     user_changes = (task.get("risk") or {}).get("user_changes", {})
     protected = set(user_changes.get("paths", []))
     if check_proof:
@@ -756,62 +691,8 @@ def _validate_p0_projection(
             check_proof
             and record["status"] == "COMPLETE"
             and item.get("test_case_refs", [])
-            and not record.get("evidence_refs", [])
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "complete test item lacks item-owned evidence",
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("test_case_refs", [])
-            and not _fresh_item_evidence(
-                harness_dir, record["evidence_refs"], head, workspace
-            )
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "item-owned evidence is missing or stale",
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("test_case_refs", [])
-            and not _manual_cases_are_covered(
-                harness_dir,
-                item["test_case_refs"],
-                record["evidence_refs"],
-                qualified_cases,
-                head,
-                workspace,
-            )
-        ):
-            blockers.append(
-                GateBlocker(
-                    "PLAN_PROOF_MISSING",
-                    "verification",
-                    "manual case lacks item-owned coverage",
-                    source=item_id,
-                    recover_to="VERIFYING",
-                )
-            )
-        elif (
-            check_proof
-            and record["status"] == "COMPLETE"
-            and item.get("test_case_refs", [])
-            and (missing_nodes := _missing_automated_case_nodes(
-                harness_dir, item["test_case_refs"], record["evidence_refs"],
+            and (proof_issue := _item_proof_issue(
+                harness_dir, item["test_case_refs"], record.get("evidence_refs", []),
                 qualified_cases, head, workspace,
             ))
         ):
@@ -819,8 +700,7 @@ def _validate_p0_projection(
                 GateBlocker(
                     "PLAN_PROOF_MISSING",
                     "verification",
-                    "automated case lacks item-owned node coverage: "
-                    + ", ".join(f"{reference} -> {node}" for reference, node in missing_nodes),
+                    proof_issue,
                     source=item_id,
                     recover_to="VERIFYING",
                 )

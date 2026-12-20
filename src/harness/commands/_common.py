@@ -63,6 +63,16 @@ def cp_load_task(harness_dir: Path) -> dict:
     return _cp().load_task(harness_dir)
 
 
+def cp_validate_task(harness_dir: Path, task: dict) -> None:
+    _cp().quality_gate.validate_schema(task, "task.schema.json", harness_dir / "current-task.yaml")
+
+
+def cp_load_validated_task(harness_dir: Path) -> dict:
+    task = cp_load_task(harness_dir)
+    cp_validate_task(harness_dir, task)
+    return task
+
+
 def cp_save_task(
     harness_dir: Path, task: dict, *, tolerate_post_commit_telemetry: bool = False
 ) -> None:

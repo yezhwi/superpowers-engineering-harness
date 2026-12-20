@@ -169,7 +169,7 @@ Layer 2 (deterministic domain engines & isolated Context closure)
   ├── state_machine.py       legal transition graph
   ├── quality_gate.py        modular Gate evaluators & preflight checks
   ├── alignment.py           contract hash & sealed freeze drift detection
-  ├── context/               dependency_closure-isolated FileContextSource, integrity (load_stable_context, project_context), store (context_paths), escalation
+  ├── context/               FileContextSource, read_scope, integrity (load_stable_context, project_context), store (context_paths), escalation
   └── evidence_validator.py  product/control-plane freshness & pytest execution qualification
 
 Layer 3 (CLI & control-plane command routing)
@@ -181,7 +181,13 @@ Layer 3 (CLI & control-plane command routing)
                              findings_contracts, _common, __init__)
 ```
 
-All control-plane command modules under `src/harness/commands/` resolve `.harness` exclusively through `controlplane.harness_root()` and look up shared collaborators dynamically via `controlplane` so existing tests and callers retain full monkeypatch parity.
+`tests/dependency_closure.py` checks reviewed Context dependencies and direct I/O during testing. It is not shipped in the wheel. Runtime read restrictions remain in `context/read_scope.py` and `source_access.py`.
+
+Most control-plane command handlers under `src/harness/commands/` resolve `.harness` through `controlplane.harness_root()` and look up shared collaborators dynamically via `controlplane`. Commands call functions defined in their own module directly, except for two compatibility hooks: `_cmd_task_classify_locked` and `_verify_record`. Re-exports remain callable, but replacing them on `controlplane` does not intercept direct calls. The lifecycle guards consume `architecture_freeze_facts` from `commands.alignment_contracts` and use the returned mode for legacy bootstrap. Each check resolves the mode once.
+
+`task new` and `task recover` enforce separate state and reason checks before sharing the replacement path. Only recovery writes `recovery.yaml` in legacy archives. Bound stores use their own turnover protocol, never legacy copying on failure.
+
+The public `controlplane.cmd_evidence_plan` facade passes root and output hooks explicitly so the command resolves them inside its own error handling. That implementation defaults to the shared root name and built-in output when called directly; it no longer reads overrides from `controlplane`, including replacement collaborator module objects.
 
 ## Release boundary
 

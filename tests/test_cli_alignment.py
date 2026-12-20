@@ -386,6 +386,38 @@ def _required_frozen_repo(
     return path
 
 
+@pytest.mark.parametrize("command", ["status", "check", "diff"])
+def test_align_uses_one_gate_mode_per_freeze_check(tmp_path, monkeypatch, capsys, command):
+    from harness import controlplane, source_access
+
+    root = _required_frozen_repo(tmp_path) / ".harness"
+    monkeypatch.setattr(controlplane, "harness_root", lambda: root)
+    read = source_access.read_text
+    gate_reads = []
+
+    def observe(path, **kwargs):
+        if path == root / "gate.yaml":
+            gate_reads.append(path)
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(source_access, "read_text", observe)
+    assert controlplane.cmd_align(command) == 1
+    assert "CONTRACT_CHANGED" in capsys.readouterr().err
+    assert len(gate_reads) == 1
+
+
+def test_align_diff_off_does_not_load_task(tmp_path, monkeypatch):
+    from harness import controlplane
+
+    root = _required_frozen_repo(tmp_path) / ".harness"
+    gate = yaml.safe_load((root / "gate.yaml").read_text())
+    gate["gate"]["architecture"]["mode"] = "off"
+    (root / "gate.yaml").write_text(yaml.safe_dump(gate))
+    monkeypatch.setattr(controlplane, "harness_root", lambda: root)
+    monkeypatch.setattr(controlplane, "load_task", lambda path: pytest.fail("unexpected task read"))
+    assert controlplane.cmd_align("diff") == 1  # Downgraded mode still conflicts with the seal.
+
+
 @pytest.mark.parametrize("command", ["status", "diff"])
 def test_align_read_paths_halt_when_frozen_modules_are_removed(tmp_path, command):
     path = _required_frozen_repo(tmp_path)

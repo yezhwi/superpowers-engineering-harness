@@ -978,6 +978,60 @@ def write_test_proof_harness(harness_dir: Path, monkeypatch) -> tuple[dict, str]
     return document, workspace
 
 
+def test_missing_case_schema_is_not_an_absent_optional_contract(tmp_path, monkeypatch):
+    from harness import plan_automation, plan_reconciliation
+    from harness.evidence_validator import EvidenceValidationError
+
+    root = tmp_path / '.harness'
+    document, workspace = write_test_proof_harness(root, monkeypatch)
+
+    def unavailable(*args):
+        raise FileNotFoundError('schema unavailable')
+
+    monkeypatch.setattr(plan_automation, 'validate_resource', unavailable)
+    with pytest.raises(EvidenceValidationError, match='PLAN_SOURCE_INVALID: .*requirements.yaml'):
+        plan_automation.derive_auto_proof(
+            root, task(), document, document['items'][0], head='head', workspace=workspace,
+        )
+    with pytest.raises(plan_reconciliation.PlanArtifactError, match='PLAN_SOURCE_INVALID: .*requirements.yaml'):
+        plan_reconciliation.assess_plan_reconciliation_documents(
+            root, task(), document, read_execution(root), head='head', workspace=workspace,
+        )
+
+
+def test_item_coverage_uses_one_fresh_projection_per_assessment(tmp_path, monkeypatch):
+    from harness import plan_reconciliation as plans
+    from harness import source_access
+
+    root = tmp_path / '.harness'
+    document, workspace = write_test_proof_harness(root, monkeypatch)
+    execution = {
+        'version': 1,
+        'plan': {'path': '.harness/plan.yaml', 'fingerprint': plans.plan_fingerprint(document)},
+        'items': {'P-001': {'status': 'COMPLETE', 'evidence_refs': ['unit']}},
+    }
+    evidence = root / 'evidence/unit.json'
+    reads = []
+    read = source_access.read_text
+
+    def observe(path, *args, **kwargs):
+        if path == evidence:
+            reads.append(path)
+        return read(path, *args, **kwargs)
+
+    def assess(head):
+        return plans.assess_plan_reconciliation_documents(
+            root, task(profile='STANDARD', mode='final'), document, execution,
+            head=head, workspace=workspace,
+        ).final_blockers
+
+    monkeypatch.setattr(source_access, 'read_text', observe)
+    assert assess('head') == ()
+    assert reads == [evidence]
+    assert [b.code for b in assess('new-head')] == ['PLAN_PROOF_MISSING']
+    assert reads == [evidence, evidence]  # No reuse across assessments.
+
+
 def test_plan_mutation_evidence_receipt_tracks_exact_bytes_and_refreshes_overwrite(
     tmp_path, monkeypatch
 ):

@@ -1844,6 +1844,41 @@ def test_legacy_migrate_owner_failure_policy(tmp_path, monkeypatch, capsys, fail
         assert {'acquire': 'LEGACY_ACQUIRE_TEST_FAILURE', 'recover': 'TRANSACTION_RECOVERY_BLOCKED', 'binding': 'test-scope-audit.yaml'}[failure] in output.err
 
 
+def test_concurrent_first_lock_opens_share_one_inode(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from harness.telemetry_lock import _open_lock_file
+
+    directory = tmp_path / "locks"
+    directory.mkdir(mode=0o700)
+    start = Barrier(2, timeout=5)
+
+    def open_inode(name):
+        start.wait()
+        fd = _open_lock_file(directory, name)
+        try:
+            return os.fstat(fd).st_ino
+        finally:
+            os.close(fd)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for i in range(20):
+            name = f"{i}.lock"
+            left, right = pool.map(open_inode, (name, name))
+            assert left == right == (directory / name).stat().st_ino
+
+
+def test_existing_lock_file_must_not_follow_symlink(tmp_path):
+    from harness.telemetry_lock import _open_lock_file
+
+    target = tmp_path / "target"
+    target.touch()
+    (tmp_path / "alias.lock").symlink_to(target)
+    with pytest.raises(OSError):
+        os.close(_open_lock_file(tmp_path, "alias.lock"))
+
+
 def test_telemetry_lock_uses_private_0700_directory_and_rejects_symlinks(
     tmp_path, monkeypatch
 ):

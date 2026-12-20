@@ -138,7 +138,8 @@ def mechanical_surface_facts(
     return MechanicalSurfaceFacts(changed, frozenset(usable), protected, protected_changed)
 
 
-def _qualified_cases(harness_dir: Path) -> dict[str, dict[str, dict]]:
+def load_qualified_cases(harness_dir: Path) -> dict[str, dict[str, dict]]:
+    """Index validated cases by contract and case ID within the caller's read scope."""
     from harness import source_access
 
     cases: dict[str, dict[str, dict]] = {}
@@ -149,10 +150,13 @@ def _qualified_cases(harness_dir: Path) -> dict[str, dict[str, dict]]:
         path = harness_dir / filename
         try:
             document = yaml.safe_load(source_access.read_text(path, encoding="utf-8"))
-            validate_resource(schema_name, document)
         except FileNotFoundError:
             continue
-        except (OSError, UnicodeError, yaml.YAMLError, ValidationError) as exc:
+        except (OSError, UnicodeError, yaml.YAMLError) as exc:
+            raise EvidenceValidationError(f"PLAN_SOURCE_INVALID: {path}") from exc
+        try:
+            validate_resource(schema_name, document)
+        except (OSError, UnicodeError, ValidationError) as exc:
             raise EvidenceValidationError(f"PLAN_SOURCE_INVALID: {path}") from exc
         for record in document[key]:
             cases[record["id"]] = {
@@ -212,7 +216,7 @@ def _select_evidence(
         allowed=(requirement_path, invariant_path, evidence_dir),
         member_rules=((evidence_dir, "*.json"),),
     ):
-        cases = _qualified_cases(harness_dir)
+        cases = load_qualified_cases(harness_dir)
         atoms = _proof_atoms(references, cases)
         if not atoms:
             raise PlanAutomationError("PLAN_PROOF_MISSING")

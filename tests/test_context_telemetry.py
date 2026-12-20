@@ -52,7 +52,7 @@ def test_profile_counters_match_real_function_entries(harness, monkeypatch, tmp_
             calls[key] += 1
             return original(*args, **kwargs)
         return wrapper
-    monkeypatch.setattr(store, 'build_context', spy(store.build_context, 'full_context_builds'))
+    monkeypatch.setattr(store, 'build_context_with_source', spy(store.build_context_with_source, 'full_context_builds'))
     monkeypatch.setattr(source.FileContextSource, 'load', spy(source.FileContextSource.load, 'source_loads'))
     monkeypatch.setattr(quality_gate, 'assess_gate', spy(quality_gate.assess_gate, 'gate_assessments'))
     mod = telemetry()

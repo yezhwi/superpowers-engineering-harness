@@ -158,12 +158,12 @@ def _open_lock_file(directory: Path, filename: str) -> int:
     uid = os.geteuid()
     dir_fd = _open_private_lock_dir(directory)
     try:
-        fd = os.open(
-            filename,
-            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=dir_fd,
-        )
+        # Concurrent nonexclusive O_CREAT can report ENOENT on macOS.
+        flags = os.O_RDWR | os.O_NOFOLLOW
+        try:
+            fd = os.open(filename, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
+        except FileExistsError:
+            fd = os.open(filename, flags, dir_fd=dir_fd)
         try:
             file_info = os.fstat(fd)
             if not stat.S_ISREG(file_info.st_mode):

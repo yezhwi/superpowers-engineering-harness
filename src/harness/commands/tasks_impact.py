@@ -25,6 +25,7 @@ from harness.commands._common import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from harness import transaction
@@ -45,7 +46,7 @@ def cmd_task_migrate_id(task_id: str) -> int:
     try:
         with publication_recovery(harness_dir):
             entered = True
-            result = _cp()._migrate_task_id_owned(harness_dir, task_id)
+            result = _migrate_task_id_owned(harness_dir, task_id)
         return result
     except OSError as exc:
         if not entered:
@@ -183,7 +184,7 @@ def _cmd_task_classify_locked(level: str, dimensions: dict[str, str]) -> int:
         task["scope"] = {"owned_paths": [], "protected_user_paths": list(user_changes)}
         head = _cp().workspace.git_head()
         task["git"] = _cp().workspace.git_baseline(head)
-        task["plan_reconciliation"] = _cp()._plan_reconciliation_config(level)
+        task["plan_reconciliation"] = _plan_reconciliation_config(level)
         contributions = _cp().workspace.protected_path_fingerprints(user_changes)
         task["risk"] = {
             "level": level,
@@ -206,7 +207,7 @@ def _cmd_task_classify_locked(level: str, dimensions: dict[str, str]) -> int:
 
         with telemetry_lock(harness_dir):
             staged = _cp().transaction.stage(
-                harness_dir, _cp()._classification_artifacts(task, level)
+                harness_dir, _classification_artifacts(task, level)
             )
             _cp().transaction.publish(
                 harness_dir,
@@ -260,7 +261,7 @@ def cmd_task_escalate(level: str, reason: str) -> int:
     completed = False
     try:
         with cp_publication_admission(cp_harness_root()):
-            result = _cp()._cmd_task_escalate_locked(level, reason)
+            result = _cmd_task_escalate_locked(level, reason)
             completed = True
     except _cp().PublicationAdmissionError as exc:
         cp_print(str(exc), file=sys.stderr)
@@ -319,7 +320,7 @@ def _cmd_task_escalate_locked(level: str, reason: str) -> int:
         )
         staged_risk["level"] = level
         staged_risk["profile"] = _cp().risk.PROFILES[level]
-        staged_task["plan_reconciliation"] = _cp()._plan_reconciliation_config(level)
+        staged_task["plan_reconciliation"] = _plan_reconciliation_config(level)
         cp_save_task(staged, staged_task)
         _cp().publish_replacement(harness_dir, staged)
     except _cp()._EXPECTED_COMMAND_ERRORS as exc:
@@ -343,7 +344,6 @@ def task_git_head_or_error() -> str:
 @_publication_entry
 def cmd_task_new(task_id: str, title: str = "") -> int:
     import re
-    import shutil
 
     if not re.fullmatch(r"TASK-[0-9]+", task_id):
         cp_print("INVALID TASK ID", file=sys.stderr)
@@ -353,88 +353,13 @@ def cmd_task_new(task_id: str, title: str = "") -> int:
     if old.get("state") not in {"DONE", "ESCALATED"}:
         cp_print("task new requires DONE or ESCALATED task", file=sys.stderr)
         return 1
-    if not _cp()._task_identity_available(harness_dir, task_id, old):
-        return 2
-    try:
-        head = _cp().task_git_head_or_error()
-    except _cp().workspace.WorkspaceError as exc:
-        cp_print(f"TASK_GIT_BASELINE_REQUIRED: {exc}", file=sys.stderr)
-        return 2
-    try:
-        architecture_mode = _cp().trusted_architecture_mode(harness_dir, old)
-        from harness.task_replacement import publish_bound_replacement
-        if publish_bound_replacement(harness_dir, old, task_id, title, 'NEW', head, architecture_mode):
-            cp_print(f"OK: archived {old['task']['id']}, created {task_id}")
-            return 0
-        staged = cp_replacement_workspace(harness_dir, new_task=True)
-        archive = (
-            staged
-            / "history"
-            / f"{old['task']['id']}-{datetime.datetime.now(datetime.UTC).strftime('%Y%m%dT%H%M%S%fZ')}"
-        )
-        archive.mkdir(parents=True, exist_ok=False)
-        for name in (
-            "current-task.yaml",
-            "requirements.yaml",
-            "invariants.yaml",
-            "gate.yaml",
-            "impact.yaml",
-            "observability.yaml",
-            "plan.yaml",
-            "plan-execution.yaml",
-            "alignment.yaml",
-            "alignment-freeze.yaml",
-            "findings",
-            "evidence",
-        ):
-            source = staged / name
-            if source.exists():
-                shutil.copytree(
-                    source, archive / name
-                ) if source.is_dir() else shutil.copy2(source, archive / name)
-        for name in (
-            "current-task.yaml",
-            "requirements.yaml",
-            "invariants.yaml",
-            "gate.yaml",
-            "impact.yaml",
-            "observability.yaml",
-        ):
-            shutil.copy2(cp_templates_dir() / name, staged / name)
-        (staged / "alignment.yaml").unlink(missing_ok=True)
-        (staged / "alignment-freeze.yaml").unlink(missing_ok=True)
-        (staged / "plan.yaml").unlink(missing_ok=True)
-        (staged / "plan-execution.yaml").unlink(missing_ok=True)
-        for name in ("findings", "evidence"):
-            shutil.rmtree(staged / name, ignore_errors=True)
-            (staged / name).mkdir()
-        task = cp_load_task(staged)
-        task["task"]["id"] = task_id
-        task["task"]["title"] = title
-        task["timestamps"]["created_at"] = datetime.datetime.now(
-            datetime.UTC
-        ).isoformat()
-        _cp().initialize_task_git(task, head)
-        _cp().restore_architecture_mode(staged, architecture_mode)
-        cp_save_task(staged, task)
-        from harness.task_replacement import install_replacement_scope
-
-        install_replacement_scope(staged, archive)
-        _cp().publish_replacement(harness_dir, staged)
-    except _cp()._EXPECTED_COMMAND_ERRORS as exc:
-        cp_print(f"TASK_REPLACEMENT_FAILED: {exc}", file=sys.stderr)
-        return 2
-    cp_print(f"OK: archived task, created {task_id}")
-    return 0
+    return _replace_task(harness_dir, old, task_id, title, reason=None)
 
 
 @_publication_entry
 def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
     """Atomically archive active task and publish replacement task."""
     import re
-    import shutil
-
-    import yaml
 
     if not re.fullmatch(r"TASK-[0-9]+", task_id):
         cp_print("INVALID TASK ID", file=sys.stderr)
@@ -447,63 +372,66 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
     if old.get("state") in {"DONE", "ESCALATED"}:
         cp_print("task recover requires active task", file=sys.stderr)
         return 1
+    return _replace_task(harness_dir, old, task_id, title, reason=reason)
+
+
+def _replace_task(
+    harness_dir: Path, old: dict, task_id: str, title: str, *, reason: str | None
+) -> int:
+    import shutil
+
+    recovering = reason is not None
     if not _cp()._task_identity_available(harness_dir, task_id, old):
         return 2
-    old_id = old.get("task", {}).get("id") or "UNKNOWN"
     try:
-        head = _cp().task_git_head_or_error()
+        head = task_git_head_or_error()
     except _cp().workspace.WorkspaceError as exc:
         cp_print(f"TASK_GIT_BASELINE_REQUIRED: {exc}", file=sys.stderr)
         return 2
     try:
         architecture_mode = _cp().trusted_architecture_mode(harness_dir, old)
         from harness.task_replacement import publish_bound_replacement
-        if publish_bound_replacement(harness_dir, old, task_id, title, 'RECOVER', head, architecture_mode, reason):
-            cp_print(f"OK: recovered {old_id}, created {task_id}")
+
+        old_id = (old.get("task", {}).get("id") or "UNKNOWN") if recovering else old["task"]["id"]
+        if publish_bound_replacement(
+            harness_dir, old, task_id, title, "RECOVER" if recovering else "NEW",
+            head, architecture_mode, reason or "",
+        ):
+            action = "recovered" if recovering else "archived"
+            cp_print(f"OK: {action} {old_id}, created {task_id}")
             return 0
-        staged = cp_replacement_workspace(harness_dir)
+        staged = cp_replacement_workspace(harness_dir, new_task=not recovering)
         timestamp = datetime.datetime.now(datetime.UTC).strftime(
             "%Y%m%dT%H%M%S%fZ"
         )
         archive = staged / "history" / f"{old_id}-{timestamp}"
         archive.mkdir(parents=True, exist_ok=False)
+        templates = (
+            "current-task.yaml", "requirements.yaml", "invariants.yaml",
+            "gate.yaml", "impact.yaml", "observability.yaml",
+        )
         for name in (
-            "current-task.yaml",
-            "requirements.yaml",
-            "invariants.yaml",
-            "gate.yaml",
-            "impact.yaml",
-            "observability.yaml",
-            "plan.yaml",
-            "plan-execution.yaml",
-            "alignment.yaml",
-            "alignment-freeze.yaml",
-            "findings",
-            "evidence",
+            *templates, "plan.yaml", "plan-execution.yaml", "alignment.yaml",
+            "alignment-freeze.yaml", "findings", "evidence",
         ):
             source = staged / name
             if source.exists():
-                shutil.copytree(
-                    source, archive / name
-                ) if source.is_dir() else shutil.copy2(source, archive / name)
-        audit = {
-            "recovered_at": datetime.datetime.now(datetime.UTC).isoformat(),
-            "reason": reason,
-            "previous_task_id": old_id,
-            "previous_state": old.get("state"),
-            "replacement_task_id": task_id,
-        }
-        (archive / "recovery.yaml").write_text(
-            yaml.safe_dump(audit, sort_keys=False), encoding="utf-8"
-        )
-        for name in (
-            "current-task.yaml",
-            "requirements.yaml",
-            "invariants.yaml",
-            "gate.yaml",
-            "impact.yaml",
-            "observability.yaml",
-        ):
+                if source.is_dir():
+                    shutil.copytree(source, archive / name)
+                else:
+                    shutil.copy2(source, archive / name)
+        if recovering:
+            audit = {
+                "recovered_at": datetime.datetime.now(datetime.UTC).isoformat(),
+                "reason": reason,
+                "previous_task_id": old_id,
+                "previous_state": old.get("state"),
+                "replacement_task_id": task_id,
+            }
+            (archive / "recovery.yaml").write_text(
+                yaml.safe_dump(audit, sort_keys=False), encoding="utf-8"
+            )
+        for name in templates:
             shutil.copy2(cp_templates_dir() / name, staged / name)
         (staged / "alignment.yaml").unlink(missing_ok=True)
         (staged / "alignment-freeze.yaml").unlink(missing_ok=True)
@@ -518,7 +446,7 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
         task["timestamps"]["created_at"] = datetime.datetime.now(
             datetime.UTC
         ).isoformat()
-        _cp().initialize_task_git(task, head)
+        initialize_task_git(task, head)
         _cp().restore_architecture_mode(staged, architecture_mode)
         cp_save_task(staged, task)
         from harness.task_replacement import install_replacement_scope
@@ -528,7 +456,8 @@ def cmd_task_recover(task_id: str, title: str, reason: str) -> int:
     except _cp()._EXPECTED_COMMAND_ERRORS as exc:
         cp_print(f"TASK_REPLACEMENT_FAILED: {exc}", file=sys.stderr)
         return 2
-    cp_print(f"OK: recovered {old_id}, created {task_id}")
+    summary = f"recovered {old_id}" if recovering else "archived task"
+    cp_print(f"OK: {summary}, created {task_id}")
     return 0
 
 
@@ -594,7 +523,7 @@ def render_task_prune_refusal(reason: str) -> int:
         if reason == "INVALID_ARGUMENTS"
         else f"TASK_PRUNE_{reason}"
     )
-    return _cp()._render_task_prune_result(value, error_code)
+    return _render_task_prune_result(value, error_code)
 
 
 def cmd_task_prune(apply: bool = False, plan_id: str | None = None) -> int:
@@ -621,7 +550,7 @@ def cmd_task_prune(apply: bool = False, plan_id: str | None = None) -> int:
             "UNKNOWN", "", "PRUNE_INPUT_INVALID", task_prune.empty_counts(),
             "refused", False,
         )
-    return _cp()._render_task_prune_result(value)
+    return _render_task_prune_result(value)
 
 
 def render_retention_prune_refusal(reason: str) -> int:
@@ -685,7 +614,7 @@ def cmd_authorize(action: str, granted: bool) -> int:
     task = cp_load_task(harness_dir)
     records = task.setdefault("authorizations", {})
     for name in _cp().AUTHORIZATION_ACTIONS:
-        records.setdefault(name, _cp()._authorization_record())
+        records.setdefault(name, _authorization_record())
     records[action] = {
         "granted": granted,
         "granted_at": datetime.datetime.now(datetime.UTC).isoformat(),
@@ -695,25 +624,42 @@ def cmd_authorize(action: str, granted: bool) -> int:
     return 0
 
 
-def cmd_evidence_plan(json_output: bool, *, preflight_request: 'PreflightRequest | None' = None) -> int:
+def cmd_evidence_plan(
+    json_output: bool,
+    *,
+    preflight_request: PreflightRequest | None = None,
+    harness_dir: Path | Callable[[], Path] | None = None,
+    emit: Callable[..., None] | None = None,
+) -> int:
+    from pathlib import Path
+
+    from harness.commands._common import DEFAULT_HARNESS_DIR_NAME
+    from harness.context.model import ContextBuildError
+    from harness.evidence_plan import plan_evidence
+    from harness.quality_gate import AlignmentRepairRequired
+
+    def root() -> Path:
+        if harness_dir is None:
+            return Path(DEFAULT_HARNESS_DIR_NAME)
+        return harness_dir() if callable(harness_dir) else harness_dir
+
+    output = print if emit is None else emit
     if preflight_request is not None:
         from harness.preflight import run_preflight
 
-        report = run_preflight(cp_harness_root(), preflight_request)
-        cp_print(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
+        report = run_preflight(root(), preflight_request)
+        output(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False))
         return report['exit_code']
-    from harness.context.model import ContextBuildError
-    from harness.evidence_plan import plan_evidence
 
     try:
-        report = plan_evidence(cp_harness_root())
-        rendered = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) if json_output else yaml.safe_dump(report, sort_keys=False, allow_unicode=True)
-        cp_print(rendered)
+        report = plan_evidence(root())
+        output(json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False)
+               if json_output else yaml.safe_dump(report, sort_keys=False, allow_unicode=True))
     except ContextBuildError as exc:
-        cp_print(str(exc), file=sys.stderr)
+        output(str(exc), file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, yaml.YAMLError, _cp().quality_gate.AlignmentRepairRequired):
-        cp_print('INVALID_HARNESS_STATE: evidence plan sources unavailable', file=sys.stderr)
+    except (OSError, ValueError, TypeError, yaml.YAMLError, AlignmentRepairRequired):
+        output('INVALID_HARNESS_STATE: evidence plan sources unavailable', file=sys.stderr)
         return 2
     return 0
 
@@ -759,9 +705,9 @@ def cmd_impact_migrate_scope(args) -> int:
 
 def cmd_impact(action, value=None, reason=None, args=None):
     if action == 'reconcile':
-        return _cp().cmd_impact_reconcile(args)
+        return cmd_impact_reconcile(args)
     if action == 'migrate-scope':
-        return _cp().cmd_impact_migrate_scope(args)
+        return cmd_impact_migrate_scope(args)
     if action == 'add-test':
         from harness._scope_replay import add_required_test
         from harness.context.model import ContextBuildError
@@ -772,7 +718,7 @@ def cmd_impact(action, value=None, reason=None, args=None):
             cp_print(str(exc), file=sys.stderr)
             return 2
         return 0
-    return _cp()._cmd_impact_regular(action, value, reason, args)
+    return _cmd_impact_regular(action, value, reason, args)
 
 
 @_publication_entry

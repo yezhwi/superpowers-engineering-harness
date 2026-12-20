@@ -698,6 +698,48 @@ def test_compare_is_inconclusive_for_missing_artifact(tmp_path):
     )
 
 
+def test_controlplane_loads_benchmark_only_on_demand(tmp_path):
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+from harness import controlplane
+assert 'harness.benchmark' not in sys.modules
+from harness.controlplane import benchmark
+assert benchmark is sys.modules['harness.benchmark']
+assert not hasattr(controlplane, 'unknown_benchmark_hook')
+"""],
+        cwd=tmp_path, env={"PYTHONPATH": str(REPO / "src")}, check=True,
+    )
+
+
+def test_compare_and_acceptance_read_each_fixture_once(tmp_path, monkeypatch):
+    from harness import controlplane
+
+    root = tmp_path / ".harness"
+    root.mkdir()
+    fixtures = _write_fixture(tmp_path, ["gate_pass"])
+    fixture = fixtures / "q1.json.yaml"
+    for mode in ("baseline", "adaptive"):
+        _write_artifact(tmp_path, mode, {"gate_pass": True}, {})
+    expected = compare_benchmarks(fixtures, tmp_path / "baseline", tmp_path / "adaptive")
+    assert "acceptance" not in expected
+    read = Path.read_text
+    reads = []
+
+    def observe(path, *args, **kwargs):
+        if path == fixture:
+            reads.append(path)
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", observe)
+    monkeypatch.setattr(controlplane, "harness_root", lambda: root)
+    assert controlplane.cmd_benchmark_compare(fixtures, tmp_path / "baseline", tmp_path / "adaptive") == 0
+    assert reads == [fixture]
+    report = json.loads((root / "benchmark-report.json").read_text())
+    assert report.pop("acceptance")["AC19"] == {"status": "INCONCLUSIVE"}
+    assert report == expected
+
+
 def test_cli_benchmark_compare_writes_correctness_report(tmp_path):
     (tmp_path / ".harness").mkdir()
     fixtures = _write_fixture(tmp_path, ["gate_pass"])

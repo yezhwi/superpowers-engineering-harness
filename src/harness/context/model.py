@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NotRequired, Protocol, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from harness.errors import ContextBuildError as ContextBuildError
 
@@ -37,10 +37,6 @@ class AuthoritativeContext:
     architecture_assessment: ArchitectureAssessment | None = None
     plan_assessment: Any | None = None
     expansions: list[dict] = field(default_factory=list)
-
-
-class ContextSource(Protocol):
-    def load(self) -> AuthoritativeContext: ...
 
 
 class ControlCore(TypedDict):

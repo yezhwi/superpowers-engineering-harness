@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import test_context_builder
+import yaml
 from evidence_factory import write_evidence
 from test_context_builder import (
     enable_plan_reconciliation,
@@ -17,7 +18,8 @@ from test_context_builder import (
     write_yaml,
 )
 
-from harness import git_query
+from harness import controlplane, evidence_plan, git_query, preflight, quality_gate
+from harness.commands import tasks_impact
 from harness.context.model import ContextBuildError
 
 harness = test_context_builder.harness
@@ -258,3 +260,169 @@ def test_evidence_plan_cli_outputs_json_without_legacy_execution(harness):
     assert json.loads(result.stdout)['execution_authority'] is False
     assert 'DEPRECATED' not in result.stderr
     assert tree_bytes(harness) == before
+
+
+@pytest.mark.parametrize('json_output', [False, True])
+def test_command_facade_preserves_root_output_and_exports(tmp_path, monkeypatch, json_output):
+    def plan(root):
+        assert root == tmp_path
+        return {'version': 1, 'execution_authority': False}
+
+    emitted = []
+    monkeypatch.setattr(controlplane, 'harness_root', lambda: tmp_path)
+    monkeypatch.setattr(controlplane, 'print', emitted.append, raising=False)
+    monkeypatch.setattr(evidence_plan, 'plan_evidence', plan)
+    assert 'cmd_evidence_plan' in controlplane.__all__
+    assert callable(tasks_impact.cmd_evidence_plan)
+    assert controlplane.cmd_evidence_plan(json_output) == 0
+    assert emitted == [
+        '{\n  "version": 1,\n  "execution_authority": false\n}' if json_output
+        else 'version: 1\nexecution_authority: false\n'
+    ]
+
+
+def test_command_uses_current_output_hook_at_emission(monkeypatch):
+    emitted = []
+
+    def plan(_root):
+        monkeypatch.setattr(controlplane, 'print', emitted.append, raising=False)
+        return {'version': 1}
+
+    monkeypatch.setattr(evidence_plan, 'plan_evidence', plan)
+    assert controlplane.cmd_evidence_plan(False) == 0
+    assert emitted == ['version: 1\n']
+
+
+@pytest.mark.parametrize('error', [
+    ContextBuildError('CONTEXT_STALE', 'changed'),
+    quality_gate.AlignmentRepairRequired('drift'),
+    OSError('unavailable'), ValueError('malformed'), TypeError('wrong type'),
+    yaml.YAMLError('invalid yaml'),
+])
+@pytest.mark.parametrize('owner, name', [(controlplane, 'harness_root'), (evidence_plan, 'plan_evidence')])
+def test_command_plain_error_boundary(monkeypatch, capsys, error, owner, name):
+    def fail(*args):
+        raise error
+
+    monkeypatch.setattr(owner, name, fail)
+    assert controlplane.cmd_evidence_plan(True) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    expected = ('CONTEXT_STALE: changed' if isinstance(error, ContextBuildError)
+                else 'INVALID_HARNESS_STATE: evidence plan sources unavailable')
+    assert captured.err == expected + '\n'
+
+
+@pytest.mark.parametrize('exit_code', [0, 1, 2])
+def test_command_preflight_request_and_exit_codes(tmp_path, monkeypatch, capsys, exit_code):
+    request = preflight.PreflightRequest(
+        probe_cwd=tmp_path / 'original-cwd', commands=('python -m pytest test_a.py',),
+        skills_package=tmp_path / 'package.json', probe_launcher=tmp_path / 'launcher',
+    )
+
+    def run(root, received):
+        assert root == tmp_path
+        assert received is request
+        return {'version': 2, 'exit_code': exit_code, 'execution_authority': False}
+
+    monkeypatch.setattr(controlplane, 'harness_root', lambda: tmp_path)
+    monkeypatch.setattr(preflight, 'run_preflight', run)
+    assert controlplane.cmd_evidence_plan(False, preflight_request=request) == exit_code
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        'version': 2, 'exit_code': exit_code, 'execution_authority': False,
+    }
+    assert captured.err == ''
+
+
+@pytest.mark.parametrize('owner, name', [(controlplane, 'harness_root'), (preflight, 'run_preflight')])
+@pytest.mark.parametrize('error', [ContextBuildError('CONTEXT_STALE', 'changed'), OSError('unavailable')])
+def test_command_preflight_failure_is_not_swallowed(tmp_path, monkeypatch, capsys, owner, name, error):
+    def fail(*args):
+        raise error
+
+    monkeypatch.setattr(owner, name, fail)
+    with pytest.raises(type(error)) as caught:
+        controlplane.cmd_evidence_plan(True, preflight_request=preflight.PreflightRequest(tmp_path))
+    assert caught.value is error
+    assert capsys.readouterr() == ('', '')
+
+
+@pytest.mark.parametrize('with_preflight', [False, True])
+def test_command_output_failure_boundary(tmp_path, monkeypatch, capsys, with_preflight):
+    import builtins
+
+    error = OSError('stdout unavailable')
+
+    def emit_once_then_stderr(text, **kwargs):
+        if kwargs.get('file') is not sys.stderr:
+            raise error
+        builtins.print(text, **kwargs)
+
+    monkeypatch.setattr(controlplane, 'print', emit_once_then_stderr, raising=False)
+    monkeypatch.setattr(evidence_plan, 'plan_evidence', lambda root: {'version': 1})
+    monkeypatch.setattr(preflight, 'run_preflight', lambda root, req: {'version': 2, 'exit_code': 0})
+    request = preflight.PreflightRequest(tmp_path) if with_preflight else None
+    if with_preflight:
+        with pytest.raises(OSError) as caught:
+            controlplane.cmd_evidence_plan(True, preflight_request=request)
+        assert caught.value is error
+        assert capsys.readouterr() == ('', '')
+    else:
+        assert controlplane.cmd_evidence_plan(True) == 2
+        captured = capsys.readouterr()
+        assert captured.out == ''
+        assert captured.err == 'INVALID_HARNESS_STATE: evidence plan sources unavailable\n'
+
+
+@pytest.mark.parametrize('with_preflight', [False, True])
+@pytest.mark.parametrize('explicit', [False, True])
+def test_command_internal_ignores_controlplane(tmp_path, monkeypatch, capsys, with_preflight, explicit):
+    def forbidden(*args, **kwargs):
+        raise AssertionError('internal command read controlplane')
+
+    monkeypatch.setattr(controlplane, 'harness_root', forbidden)
+    monkeypatch.setattr(controlplane, 'print', forbidden, raising=False)
+    monkeypatch.setattr(controlplane, 'quality_gate', object())
+    request = preflight.PreflightRequest(tmp_path) if with_preflight else None
+    monkeypatch.chdir(tmp_path)
+    emitted = []
+    options = dict(harness_dir=tmp_path, emit=emitted.append) if explicit else {}
+
+    def source(root, *requests):
+        assert root == (tmp_path if explicit else Path('.harness'))
+        assert requests == ((request,) if with_preflight else ())
+        return {'version': 2 if with_preflight else 1, 'exit_code': 1}
+
+    monkeypatch.setattr(evidence_plan, 'plan_evidence', source)
+    monkeypatch.setattr(preflight, 'run_preflight', source)
+    result = tasks_impact.cmd_evidence_plan(True, preflight_request=request, **options)
+    assert result == (1 if with_preflight else 0)
+    out, err = capsys.readouterr()
+    assert not err
+    if explicit:
+        assert not out
+        out, = emitted
+    assert json.loads(out) == {'version': 2 if with_preflight else 1, 'exit_code': 1}
+
+
+@pytest.mark.parametrize('with_preflight', [False, True])
+def test_internal_alignment_error_uses_domain_type(tmp_path, monkeypatch, with_preflight):
+    error = quality_gate.AlignmentRepairRequired('drift')
+    emitted = []
+
+    def fail(*args):
+        raise error
+
+    monkeypatch.setattr(controlplane, 'quality_gate', object())
+    monkeypatch.setattr(evidence_plan, 'plan_evidence', fail)
+    monkeypatch.setattr(preflight, 'run_preflight', fail)
+    options = dict(harness_dir=tmp_path, emit=lambda text, file: emitted.append((text, file)))
+    if with_preflight:
+        with pytest.raises(quality_gate.AlignmentRepairRequired) as caught:
+            tasks_impact.cmd_evidence_plan(True, preflight_request=preflight.PreflightRequest(tmp_path), **options)
+        assert caught.value is error
+        assert not emitted
+    else:
+        assert tasks_impact.cmd_evidence_plan(True, **options) == 2
+        assert emitted == [('INVALID_HARNESS_STATE: evidence plan sources unavailable', sys.stderr)]

@@ -130,7 +130,7 @@ def test_self_hosted_cold_v3_readers_preserve_frozen_source_authority(
 import sys
 from pathlib import Path
 from harness.context.freshness import capture
-from harness.context.integrity import _load_stable
+from harness.context.integrity import load_stable_context
 from harness.context.model import ContextBuildError
 from harness.context.read_scope import context_read_scope
 from harness.plan_reconciliation import load_plan_artifacts
@@ -142,7 +142,7 @@ before = {p: (p.stat().st_ino, p.read_bytes())
 versions = capture(root)
 assert 'harness.plan_surface_publication' not in sys.modules, 'capture warmed consumer'
 if sys.argv[1] == 'stable-context':
-    source = _load_stable(root, versions)
+    source = load_stable_context(root, versions)
     plan, execution = source.plan, source.plan_execution
 else:
     with context_read_scope(root, versions):
