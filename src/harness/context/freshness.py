@@ -137,16 +137,6 @@ def _declared_paths(harness_dir: Path) -> set[str]:
                         for test in tests
                         if isinstance(test, str)
                     )
-    findings = harness_dir / "findings"
-    if findings.is_dir():
-        for path in sorted(findings.glob("*.yaml")):
-            record = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if not isinstance(record, dict):
-                continue
-            for section, key in (("regression_test", "path"), ("location", "file")):
-                value = record.get(section)
-                if isinstance(value, dict) and isinstance(value.get(key), str):
-                    result.add(value[key].split("::", 1)[0])
     result.update(_current_task_decision_scope_paths(harness_dir))
     return result
 
@@ -236,17 +226,24 @@ def _protected_paths(harness_dir: Path) -> set[str]:
     return {name for name in value if isinstance(name, str)}
 
 
-def _maintenance_finding_records(harness_dir: Path) -> list[dict]:
-    """Read raw Finding records carrying proof_maintenance without dir scans or imports."""
+def _finding_facts(harness_dir: Path) -> tuple[set[str], list[dict]]:
+    """Derive both facts from one observed read per member, independently in each scope."""
     findings_dir = harness_dir / "findings"
+    paths: set[str] = set()
+    maintenance = []
     if not source_access.exists(findings_dir) or not source_access.is_dir(findings_dir):
-        return []
-    records = []
+        return paths, maintenance
     for path in source_access.members(findings_dir, "*.yaml"):
         record = yaml.safe_load(source_access.read_text(path))
-        if isinstance(record, dict) and "proof_maintenance" in record:
-            records.append(record)
-    return records
+        if not isinstance(record, dict):
+            continue
+        for section, key in (("regression_test", "path"), ("location", "file")):
+            value = record.get(section)
+            if isinstance(value, dict) and isinstance(value.get(key), str):
+                paths.add(value[key].split("::", 1)[0])
+        if "proof_maintenance" in record:
+            maintenance.append(record)
+    return paths, maintenance
 
 
 def _extract_maintenance_event_refs(
@@ -370,10 +367,11 @@ def _capture_admitted(harness_dir, session, *, workspace=None):
     # The second phase below versions discovered paths after containment checks.
     with bootstrap_scope(harness_dir):
         discovered = _declared_paths(harness_dir)
+        finding_paths, maintenance_findings = _finding_facts(harness_dir)
+        discovered.update(finding_paths)
         protected = _protected_paths(harness_dir)
         plan_sources = _plan_source_names(harness_dir)
         architecture_sources = _architecture_source_names(harness_dir)
-        maintenance_findings = _maintenance_finding_records(harness_dir)
         from harness.storage.archive import impact_archive_declarations
 
         impact_path = harness_dir / "impact.yaml"
@@ -402,7 +400,7 @@ def _capture_admitted(harness_dir, session, *, workspace=None):
                 raise ContextBuildError(
                     "CONTEXT_STALE", "Architecture mode changed during capture"
                 )
-            current_maintenance_findings = _maintenance_finding_records(harness_dir)
+            current_paths, current_maintenance_findings = _finding_facts(harness_dir)
             if bool(current_maintenance_findings) != bool(maintenance_findings) or (
                 maintenance_findings
                 and _extract_maintenance_event_refs(
@@ -421,6 +419,7 @@ def _capture_admitted(harness_dir, session, *, workspace=None):
                 plan_sources,
                 architecture_sources,
                 archive_references=archive_references,
+                finding_paths=current_paths,
                 maintenance_events=maintenance_events,
                 workspace=workspace,
             )
@@ -440,6 +439,7 @@ def _capture_versions(
     plan_sources: tuple[str, ...],
     architecture_sources: tuple[str, ...],
     archive_references: dict,
+    finding_paths: set[str],
     maintenance_events: tuple[str, ...] = (),
     workspace=None,
 ) -> dict:
@@ -494,7 +494,7 @@ def _capture_versions(
         # name literal files even when their filenames contain glob characters.
         declared_paths = {
             name
-            for name in _declared_paths(harness_dir)
+            for name in _declared_paths(harness_dir) | finding_paths
             if not any(char in name for char in "*?[")
         } | protected
         for name in sorted(declared_paths | discovered):
