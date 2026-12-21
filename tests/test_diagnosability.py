@@ -117,7 +117,7 @@ def test_load_contract_rejects_missing_artifact(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "fixture", Path("tests/fixtures/diagnosability").glob("*.yaml")
+    "fixture", sorted(Path("tests/fixtures/diagnosability").glob("*.yaml"))
 )
 def test_fixture_contracts_validate(fixture):
     case = yaml.safe_load(fixture.read_text())

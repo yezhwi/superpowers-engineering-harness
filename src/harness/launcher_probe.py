@@ -23,6 +23,22 @@ def _termination_reason(*, timed_out: bool, output_limit: bool) -> str | None:
     return None
 
 
+def _group_disappeared(pgid: int, deadline: float) -> bool:
+    # Darwin can report EPERM while the last group member is exiting. Only
+    # ESRCH confirms disappearance; never resend a destructive signal here.
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.01, remaining))
+
+
 def _stop_group(process: subprocess.Popen) -> bool:
     """Best effort for our new group, never a process-tree sandbox guarantee."""
     try:
@@ -36,11 +52,15 @@ def _stop_group(process: subprocess.Popen) -> bool:
             process.wait(timeout=TERM_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             pass
+        deadline = time.monotonic() + CLEANUP_SECONDS
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.wait(timeout=CLEANUP_SECONDS)
+        except PermissionError:
+            process.wait(timeout=max(0, deadline - time.monotonic()))
+            return _group_disappeared(process.pid, deadline)
+        process.wait(timeout=max(0, deadline - time.monotonic()))
         return True
     except (OSError, subprocess.TimeoutExpired):
         return False

@@ -93,12 +93,58 @@ def test_real_deadline_kills_term_ignoring_group_and_reaps_root(tmp_path):
 
 def test_descendant_holding_pipe_does_not_block_after_root_exit(tmp_path, monkeypatch):
     module = probe_module()
-    monkeypatch.setattr(module, 'DEADLINE_SECONDS', 0.3)
-    path = launcher(tmp_path, 'import os,time\nif os.fork()==0:\n time.sleep(60)\nelse:\n os._exit(0)\n')
+    monkeypatch.setattr(module, 'DEADLINE_SECONDS', 1.0)
+    # Avoid timing Python startup. The background child inherits the probe pipes.
+    path = tmp_path / 'launcher'
+    path.write_text('#!/bin/sh\n(printf "holding pipe"; exec /bin/sleep 60) &\nexit 0\n')
+    path.chmod(0o755)
     started = time.monotonic()
     report = module.probe_launcher(path, cwd=tmp_path)
-    assert report['status'] == 'TIMED_OUT'
+    assert report['exit_code'] == 0 and report['stdout'] == 'holding pipe'
+    assert report['status'] == report['primary_status'] == 'TIMED_OUT'
     assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize('group', ['exiting', 'denied', 'present', 'io-error'])
+def test_kill_permission_error_requires_confirmed_group_exit(monkeypatch, group):
+    import signal
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    module = probe_module()
+    process = Mock(pid=4321)
+    now = 0.0
+    signals = []
+
+    def sleep(seconds):
+        nonlocal now
+        assert 0 < seconds <= module.CLEANUP_SECONDS
+        now += seconds
+
+    def killpg(pid, sig):
+        assert pid == process.pid
+        signals.append(sig)
+        if sig == signal.SIGTERM:
+            return
+        if sig == signal.SIGKILL:
+            raise PermissionError
+        assert sig == 0 and len(signals) < 20
+        if group == 'exiting' and now > 0:
+            raise ProcessLookupError
+        if group == 'io-error':
+            raise OSError('group lookup failed')
+        if group != 'present':
+            raise PermissionError
+
+    monkeypatch.setattr(module, 'os', SimpleNamespace(killpg=killpg))
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    monkeypatch.setattr(module, 'CLEANUP_SECONDS', 0.025)
+    assert module._stop_group(process) is (group == 'exiting')
+    assert signals[:3] == [signal.SIGTERM, signal.SIGKILL, 0]
+    assert signals.count(signal.SIGKILL) == 1
+    assert now <= module.CLEANUP_SECONDS
+    if group in ('denied', 'present'):
+        assert now == module.CLEANUP_SECONDS
 
 
 def test_binary_output_uses_raw_byte_budget_and_replacement_decode(tmp_path):
