@@ -48,21 +48,27 @@ print('HARNESS_DIST_INFO=' + prepare_metadata_for_build_wheel(__import__('sys').
         dist_info = re.search(r'^HARNESS_DIST_INFO=(\S+)$', result.stdout, re.MULTILINE)
         assert dist_info, result.stdout
         metadata = Parser().parsestr((output / dist_info.group(1) / 'METADATA').read_text())
-        assert metadata['Name'] == 'superpowers-engineering-harness' and metadata['Version'] == '0.3.2'
+        assert metadata['Name'] == 'superpowers-engineering-harness' and metadata['Version'] == '0.4.0'
         assert metadata['License-Expression'] == 'Apache-2.0'
     print(f'Backend setuptools=={version.group(1)} admitted={admitted} metadata_exit={result.returncode}')
 
 
-def test_current_release_metadata_is_publishable():
-    expected = "0.3.2"
+def test_candidate_metadata_and_upgrade_guide():
+    expected = "0.4.0"
     assert (
         tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
         == expected
     )
     assert json.loads((REPO / "package.json").read_text())["version"] == expected
     changelog = (REPO / "CHANGELOG.md").read_text()
-    assert f"## {expected}\n" in changelog
-    assert f"## {expected} (unreleased)" not in changelog
+    candidate = changelog.split("## 0.3.2\n", 1)[0]
+    assert f"## {expected}\n\nUnreleased" in candidate
+    guide = 'docs/upgrade-v0.4.0.md'
+    assert guide in candidate
+    assert guide in json.loads((REPO / 'package.json').read_text())['files']
+    text = (REPO / guide).read_text(encoding='utf-8')
+    for marker in ('minimum_reader: 0.3.2', 'harness-storage-layout/v1', 'Plan v3', 'Rollback'):
+        assert marker in text
 
 
 def test_v030_release_notes_cover_architecture_p0_p1_p2_without_claims():
@@ -70,7 +76,7 @@ def test_v030_release_notes_cover_architecture_p0_p1_p2_without_claims():
     unreleased, remainder = changelog.split("## 0.3.0", 1)
     release = remainder.split("## 0.2.10", 1)[0]
 
-    assert unreleased.split("## 0.3.2", 1)[0].strip() == "# Changelog\n\n## Unreleased"
+    assert unreleased.split("## 0.4.0", 1)[0].strip() == "# Changelog\n\n## Unreleased"
     assert "## 0.3.2" in unreleased
     assert "## 0.3.1" in unreleased
     for phrase in (

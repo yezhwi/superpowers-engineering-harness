@@ -1,4 +1,4 @@
-# Superpowers Engineering Harness v0.3.2
+# Superpowers Engineering Harness v0.4.0
 
 [简体中文](README.zh-CN.md)
 
@@ -6,9 +6,9 @@ Engineering Harness is a deterministic control plane around [Superpowers](https:
 
 [Architecture: big picture](docs/architecture.md) · [Opt-in stable storage](docs/stable-storage.md)
 
-## v0.3.2 compatibility and measurement status
+## v0.4.0 compatibility and measurement status
 
-`v0.3.2 development candidate`: approved feature work and subsequent bounded repairs are implemented, not a published release or current-HEAD version-level Gate acceptance. [Delivery status and release-verification proposal](docs/superpowers/reports/v032-context-efficiency.md#v032-delivery-status) distinguish historical task acceptance from release readiness. Pinned installer examples below remain on v0.3.1 current release until separate release authorization; do not assume a v0.3.2 tag exists.
+`v0.4.0 development candidate` is unreleased. The pinned examples install the [published v0.3.2 release](https://github.com/yezhwi/superpowers-engineering-harness/releases/tag/v0.3.2), not the new features described here. Before enabling stable storage, Plan v3 or batch Finding closure, read the [upgrade and rollback guide](docs/upgrade-v0.4.0.md). Installing the candidate does not activate a storage migration.
 
 Context now batches automatic expansion; eligibility loss commits its legal prefix and stops, while genuine prepublication errors write no new events. `harness evidence plan --json` and `harness impact reconcile --file proposal.yaml --dry-run` are read-only diagnostics, not execution authority. Keep shared-resource tests serial; use existing exact `--reuse-if-valid` without cross-HEAD inheritance or skipping RED/finding execution.
 
@@ -16,11 +16,11 @@ Profiling is opt-in via `harness context --compact --profile-json /tmp/context-p
 
 Missing legacy scope origin fails closed with `TEST_SCOPE_AUDIT_INVALID`. Trusted origin plus transactional additions and Gate replay protect required tests; apply additionally requires exact selected RETIRE/REBIND authority. MIGRATE reconstructs provenance only. No automatic scope reconstruction, freeze/resume, risk downgrade or verified/COMPLETE status. Activated metadata requires a v0.3.2 reader; old readers reject the minimum-reader marker. See [explicit scope migration](docs/test-scope-migration.md) and [approved efficiency specification](docs/2026-10-14-context-evidence-collection-efficiency-spec.md).
 
-[Actual Context measurements](docs/superpowers/reports/v032-context-efficiency.md): user-reduced80-sample dataset for N=0/1/10/50; remaining N=100 cancelled. Batch-heavy cold cases improve; N=0 and steady medians regress. No universal speedup or full-matrix acceptance. Evidence-specific cache payoff remains unproven; persistent evidence caching stays deferred. Later task-specific independent reviews and native Gates do not retroactively accept this benchmark or establish Agent obedience, full-matrix performance or version-level release readiness. A separate source-pinned original-task replay measured a median 21.0835 → 20.1166 seconds (about 4.6% lower) after single-call Decision parsing/schema-preparation reuse; actual reads and validations remained unchanged. This is not a universal speedup claim.
+[Historical v0.3.2 Context measurements](docs/superpowers/reports/v032-context-efficiency.md): reduced 80-sample dataset for N=0/1/10/50; remaining N=100 cancelled. Batch-heavy cold cases improve; N=0 and steady medians regress. No universal speedup or full-matrix acceptance. Evidence-specific cache payoff remains unproven; persistent evidence caching stays deferred. Later task-specific independent reviews and native Gates do not retroactively accept this benchmark or establish Agent obedience, full-matrix performance or version-level release readiness. A separate source-pinned original-task replay measured a median 21.0835 → 20.1166 seconds (about 4.6% lower) after single-call Decision parsing/schema-preparation reuse; actual reads and validations remained unchanged. This is not a universal speedup claim.
 
 ## Platform and recoverable publication (macOS-only)
 
-The v0.3.2 candidate supports macOS-only operation on local filesystems that pass
+The v0.4.0 candidate supports macOS-only operation on local filesystems that pass
 native exchange/no-replace/no-follow/synchronization checks. Linux, Windows and
 other OS publication backends return `PUBLICATION_UNSUPPORTED` before opening
 publication directories or creating capability probes. Network, FUSE, remote and special filesystems are not
@@ -98,7 +98,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 Pin a release when needed:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-pi.sh | bash -s -- v0.3.1
+curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-pi.sh | bash -s -- v0.3.2
 ```
 
 Installer checks whether Superpowers is configured and installs it only when missing. It reconciles pinned Harness Pi skills, installs matching Python CLI into isolated user environment, and exposes `~/.local/bin/harness`. Add `~/.local/bin` to `PATH` if installer reports it missing. Re-running same version reuses a healthy CLI and repairs a broken launcher. Review downloaded script before execution when required by local security policy.
@@ -109,7 +109,7 @@ Cooperating installers using the same install root are serialized by `.install.l
 
 For source development, install repository editable environment separately with `python -m pip install -e /path/to/superpowers-engineering-harness`.
 
-Building the v0.3.2 candidate from source requires `setuptools>=77.0.3` for its SPDX license metadata (PEP 639). Default PEP 517 build isolation installs this build dependency; `--no-build-isolation` users must provide it. Python runtime requirement remains `>=3.11`; setuptools 68 is not a supported build backend.
+Building the v0.4.0 candidate from source requires `setuptools>=77.0.3` for its SPDX license metadata (PEP 639). Default PEP 517 build isolation installs this build dependency; `--no-build-isolation` users must provide it. Python runtime requirement remains `>=3.11`; setuptools 68 is not a supported build backend.
 
 Initialize a repository once. After that, daily work is a request to the Agent. The Engineering Harness skill reads persisted state and runs `harness` itself. You do not type those commands.
 
@@ -141,7 +141,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 Pin a release when needed:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.1
+curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.2
 ```
 
 Installer validates Python `>= 3.11` and semver tags, serializes concurrent installs with `.install.lock` under `~/.local/share/superpowers-engineering-harness` (`AGY_INSTALL_ROOT`), installs the matching CLI into an isolated versioned venv under `versions/`, and verifies `harness --help` and `schema_versions()` before atomically switching the `~/.local/bin/harness` symlink. It stages Harness-owned skills under `~/.gemini/antigravity-cli/skills/` with backup/rollback on failure while preserving unrelated global skills. It does not initialize a project. In each Git project, run `harness init` once, then start AGY with `agy`; use `/engineering-harness` to invoke Harness explicitly in first session.
@@ -429,9 +429,11 @@ v0.3.0  Architecture Scope Gate P0
         + Architecture Evaluation P2
   ↓
 v0.3.1  Task bootstrap + protected snapshots + immutable evidence fixes
+v0.3.2  Test-scope provenance + Context expansion + publication recovery
+v0.4.0  Candidate: opt-in stable storage + Plan v3 + batch Finding closure
 ```
 
-`v0.3.1 current release` adds task-bootstrap, protected-snapshot, and immutable-evidence fixes; earlier risk-adaptive, Context, Alignment, and Plan Reconciliation safeguards remain available. v0.3.0 adds operator-authored Architecture models, deterministic ownership and Git attribution, Alignment seal v2, required-mode scope checks, bounded declared-plus-one-hop Context projection, and separate Drift Detection and Context Recovery experiments. Benchmark results remain `PENDING` until accepted external run artifacts provide at least three runs per fixture and arm. No measured benchmark improvement is claimed. See [v0.3.0 architecture design](docs/Superpowers-Engineering-Harness-v0.3.0-Architecture-Scope-and-Drift-Design.md).
+`v0.3.1` added task-bootstrap, protected-snapshot, and immutable-evidence fixes; earlier risk-adaptive, Context, Alignment, and Plan Reconciliation safeguards remain available. v0.3.0 adds operator-authored Architecture models, deterministic ownership and Git attribution, Alignment seal v2, required-mode scope checks, bounded declared-plus-one-hop Context projection, and separate Drift Detection and Context Recovery experiments. Benchmark results remain `PENDING` until accepted external run artifacts provide at least three runs per fixture and arm. No measured benchmark improvement is claimed. See [v0.3.0 architecture design](docs/Superpowers-Engineering-Harness-v0.3.0-Architecture-Scope-and-Drift-Design.md).
 
 **Routing:** Q0 answers without task; Q1 / FAST uses RED/fix/GREEN/Light Gate; Q2 / STANDARD and Q3 / STRICT use full contract/review/Gate workflow.
 

@@ -1,6 +1,6 @@
 {
 	"name": "superpowers-engineering-harness",
-	"version": "0.3.2",
+	"version": "0.4.0",
 	"description": "Pi skills for deterministic, evidence-backed engineering workflows; requires the separately installed Harness CLI.",
 	"license": "Apache-2.0",
 	"os": [
@@ -26,6 +26,7 @@
 		"skills",
 		"docs/architecture.md",
 		"docs/stable-storage.md",
+		"docs/upgrade-v0.4.0.md",
 		"docs/test-scope-migration.md",
 		"docs/2026-10-14-context-evidence-collection-efficiency-spec.md",
 		"docs/superpowers/reports/v032-context-efficiency.md",

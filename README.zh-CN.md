@@ -1,4 +1,4 @@
-# Superpowers Engineering Harness v0.3.2
+# Superpowers Engineering Harness v0.4.0
 
 [English](README.md)
 
@@ -6,9 +6,9 @@ Engineering Harness 是 [Superpowers](https://github.com/obra/superpowers) 开�
 
 [架构全景图](docs/architecture.md) · [可选稳定存储](docs/stable-storage.md)
 
-## v0.3.2 兼容性与测量状态
+## v0.4.0 兼容性与测量状态
 
-`v0.3.2 development candidate`：已批准功能及后续限定修复已实现，不代表发布或当前 HEAD 的版本级 Gate 验收。[交付状态及发布验收建议](docs/superpowers/reports/v032-context-efficiency.md#v032-delivery-status)区分历史任务验收和版本发布就绪。单独授权发布前，下方固定版本安装示例继续使用 v0.3.1 current release；不能假定 v0.3.2 tag 已存在。
+`v0.4.0 development candidate` 尚未发布。下方固定版本示例安装的是[已发布的 v0.3.2](https://github.com/yezhwi/superpowers-engineering-harness/releases/tag/v0.3.2)，不包含本文介绍的新功能。使用稳定存储、Plan v3 或 Finding 批量闭环前，请先阅读[升级与回退指南](docs/upgrade-v0.4.0.md)。安装候选版本不会自动迁移存储。
 
 Context 自动扩展采用批处理：候选资格消失时提交合法 prefix 后停止；真正的发布前错误不写新事件。`harness evidence plan --json`、`harness impact reconcile --file proposal.yaml --dry-run` 是只读诊断，不授予执行权限。共享资源测试保持串行；沿用精确 `--reuse-if-valid`，不跨 HEAD 继承证据，也不跳过 RED/finding 执行。
 
@@ -16,11 +16,11 @@ Profiling 默认关闭，通过 `harness context --compact --profile-json /tmp/c
 
 旧任务缺可信范围来源时以 `TEST_SCOPE_AUDIT_INVALID` 阻断。可信 origin、事务化 add 与 Gate replay 联动保护 required tests；apply 还需精确选定的 RETIRE/REBIND 用户授权。MIGRATE 仅重建来源。不得自动重建范围、freeze/resume、降风险或标记 verified/COMPLETE。激活后的元数据要求 v0.3.2 reader，旧 reader 拒绝 minimum-reader 标记。见[显式范围迁移](docs/test-scope-migration.md)及[已批准效率规范](docs/2026-10-14-context-evidence-collection-efficiency-spec.md)。
 
-[Context 实测报告](docs/superpowers/reports/v032-context-efficiency.md)：按用户新指示仅使用 N=0/1/10/50 共80个样本，剩余 N=100 取消。大量扩展的 cold 场景改善；N=0 与 steady 中位数变慢。不宣称普遍提速或完整矩阵验收。尚无 evidence 专属缓存收益证据，持久化 evidence 缓存继续延期。后续任务级独立复审和原生 Gate 不追溯验收这批基准，也不证明 Agent 遵从、完整矩阵性能或版本发布就绪。另一次固定源码的原任务回放中，单次调用内复用 Decision 解析／schema 准备后，中位耗时由 21.0835 降至 20.1166 秒，约降低 4.6%；实际读取与校验次数不变，不外推为普遍提速。
+[v0.3.2 历史 Context 实测报告](docs/superpowers/reports/v032-context-efficiency.md)：使用 N=0/1/10/50 共 80 个样本，剩余 N=100 取消。大量扩展的 cold 场景改善；N=0 与 steady 中位数变慢。不宣称普遍提速或完整矩阵验收。尚无 evidence 专属缓存收益证据，持久化 evidence 缓存继续延期。后续任务级独立复审和原生 Gate 不追溯验收这批基准，也不证明 Agent 遵从、完整矩阵性能或版本发布就绪。另一次固定源码的原任务回放中，单次调用内复用 Decision 解析／schema 准备后，中位耗时由 21.0835 降至 20.1166 秒，约降低 4.6%；实际读取与校验次数不变，不外推为普遍提速。
 
 ## 平台与可恢复发布（macOS-only）
 
-v0.3.2 candidate 仅支持 macOS，以及通过原生 exchange/no-replace/no-follow/同步检查的本地文件系统。
+v0.4.0 candidate 仅支持 macOS，以及通过原生 exchange/no-replace/no-follow/同步检查的本地文件系统。
 Linux、Windows 及其他系统的发布后端在打开发布目录或创建 capability probe 前返回 `PUBLICATION_UNSUPPORTED`。
 不隐含支持网络、FUSE、远程或特殊文件系统；libc 符号存在或 probe 成功，不等于全部文件系统或断电保证。
 不回退到会覆盖目标的普通 rename。
@@ -83,7 +83,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 需要固定版本时：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-pi.sh | bash -s -- v0.3.1
+curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-pi.sh | bash -s -- v0.3.2
 ```
 
 安装器检查是否已配置 Superpowers，仅在缺失时安装；同时协调固定版本的 Harness Pi skills，把匹配 Python CLI 安装到隔离用户环境，并暴露 `~/.local/bin/harness`。如果 `~/.local/bin` 不在 `PATH`，安装器会给出提示。重复安装相同版本会复用健康 CLI，并修复失效入口。若本地安全策略要求，请先审查下载脚本再执行。
@@ -94,7 +94,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 
 源码开发时，另行使用 `python -m pip install -e /path/to/superpowers-engineering-harness` 安装可编辑环境。
 
-从源码构建 v0.3.2 候选版本需 `setuptools>=77.0.3`，以支持 SPDX 许可证元数据（PEP 639）。默认 PEP 517 构建隔离会安装该构建依赖；使用 `--no-build-isolation` 时需自行提供。Python 运行时要求仍为 `>=3.11`；setuptools 68 不再声明为受支持构建后端。
+从源码构建 v0.4.0 候选版本需 `setuptools>=77.0.3`，以支持 SPDX 许可证元数据（PEP 639）。默认 PEP 517 构建隔离会安装该构建依赖；使用 `--no-build-isolation` 时需自行提供。Python 运行时要求仍为 `>=3.11`；setuptools 68 不再声明为受支持构建后端。
 
 仓库只需初始化一次。之后的日常工作是向 Agent 说明要做什么。Engineering Harness skill 读取持久化状态，并自己调用 `harness`。你不需要输入这些命令。
 
@@ -126,7 +126,7 @@ curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harn
 需要固定版本时：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.1
+curl -fsSL https://raw.githubusercontent.com/yezhwi/superpowers-engineering-harness/main/scripts/install-agy.sh | bash -s -- v0.3.2
 ```
 
 安装器会校验 Python `>= 3.11` 与语义化版本标签，通过 `~/.local/share/superpowers-engineering-harness`（可通过 `AGY_INSTALL_ROOT` 覆盖）下的 `.install.lock` 串行化并发安装，在 `versions/` 下创建隔离的版本化 venv，并在原子切换 `~/.local/bin/harness` 符号链接前验证 `harness --help` 与 `schema_versions()`。更新 `~/.gemini/antigravity-cli/skills/` 下 Harness 自己的 skills 时采用暂存与备份回滚，保留无关全局 skills；不会初始化项目。每个 Git 项目中单独运行一次 `harness init`，再用 `agy` 启动 AGY；首次会话可用 `/engineering-harness` 显式调用 Harness。
@@ -392,9 +392,11 @@ v0.3.0  Architecture Scope Gate P0
         + Architecture Evaluation P2
   ↓
 v0.3.1  Task bootstrap + protected snapshots + immutable evidence fixes
+v0.3.2  测试范围来源验证、Context 扩展与发布恢复
+v0.4.0  候选版本：可选稳定存储、Plan v3 与 Finding 批量闭环
 ```
 
-`v0.3.1 current release` 修复 task bootstrap、protected snapshot 与 immutable evidence；既有 risk-adaptive、Context、Alignment 与 Plan Reconciliation safeguard 均保留。v0.3.0 新增 operator-authored Architecture model、确定性 ownership 与 Git attribution、Alignment seal v2、required-mode scope checks、有界 declared-plus-one-hop Context projection，以及彼此独立的 Drift Detection 与 Context Recovery experiments。Benchmark 结果保持 `PENDING`，直到外部 accepted run artifacts 为每个 fixture/arm 提供至少三次运行。不声明任何实测 benchmark 改进。见 [v0.3.0 架构设计](docs/Superpowers-Engineering-Harness-v0.3.0-Architecture-Scope-and-Drift-Design.md)。
+`v0.3.1` 修复 task bootstrap、protected snapshot 与 immutable evidence；既有 risk-adaptive、Context、Alignment 与 Plan Reconciliation safeguard 均保留。v0.3.0 新增 operator-authored Architecture model、确定性 ownership 与 Git attribution、Alignment seal v2、required-mode scope checks、有界 declared-plus-one-hop Context projection，以及彼此独立的 Drift Detection 与 Context Recovery experiments。Benchmark 结果保持 `PENDING`，直到外部 accepted run artifacts 为每个 fixture/arm 提供至少三次运行。不声明任何实测 benchmark 改进。见 [v0.3.0 架构设计](docs/Superpowers-Engineering-Harness-v0.3.0-Architecture-Scope-and-Drift-Design.md)。
 
 **Routing：** Q0 直接回答、不创建 task；Q1 / FAST 使用 RED/fix/GREEN/Light Gate；Q2 / STANDARD 与 Q3 / STRICT 使用完整 contract/review/Gate 流程。
 

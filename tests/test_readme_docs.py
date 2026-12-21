@@ -85,7 +85,7 @@ def test_v031_documents_control_plane_repairs_and_compatibility():
     assert "raw-byte fingerprint behavior remains unchanged" in release
     assert "fail-closed" in release
     assert "regression and impact-related tests" in release
-    assert unreleased.split("## 0.3.2", 1)[0].strip() == "# Changelog\n\n## Unreleased"
+    assert unreleased.split("## 0.4.0", 1)[0].strip() == "# Changelog\n\n## Unreleased"
 
 
 def test_readmes_document_agy_quick_start():
@@ -96,7 +96,7 @@ def test_readmes_document_agy_quick_start():
         text = (REPO / name).read_text(encoding="utf-8")
         assert heading in text
         assert "scripts/install-agy.sh" in text
-        assert "bash -s -- v0.3.1" in text
+        assert "scripts/install-agy.sh | bash -s -- v0.3.2" in text
         assert "agy" in text
 
 
@@ -143,7 +143,7 @@ def test_npm_pack_contains_core_skill_and_linked_docs():
     paths = {item["path"] for item in json.loads(result.stdout)[0]["files"]}
 
     metadata = json.loads(result.stdout)[0]
-    assert metadata["version"] == "0.3.2"
+    assert metadata["version"] == "0.4.0"
     assert "CHANGELOG.md" in paths
     assert "skills/engineering-harness/SKILL.md" in paths
     assert "docs/architecture.md" in paths
@@ -186,7 +186,7 @@ def test_readmes_document_matching_skills_and_cli_install_without_full_suite():
         assert f"curl -fsSL {base}/main/scripts/install-pi.sh | bash" in text
         assert (
             f"curl -fsSL {base}/main/scripts/install-pi.sh "
-            "| bash -s -- v0.3.1"
+            "| bash -s -- v0.3.2"
         ) in text
         assert "Superpowers" in text
         assert "isolated" in text.lower() or "隔离" in text
@@ -275,9 +275,11 @@ def test_readmes_document_risk_profiles_and_independent_authorization():
 def test_docs_identify_current_adaptive_release():
     for path in (REPO / "README.md", REPO / "README.zh-CN.md"):
         text = path.read_text()
-        assert text.startswith("# Superpowers Engineering Harness v0.3.2\n")
-        assert "v0.3.2 development candidate" in text
-        assert "v0.3.1 current release" in text
+        assert text.startswith("# Superpowers Engineering Harness v0.4.0\n")
+        assert 'v0.4.0 development candidate' in text
+        assert 'releases/tag/v0.3.2' in text
+        assert 'docs/upgrade-v0.4.0.md' in text
+        assert 'bash -s -- v0.4.0' not in text
         assert "v0.3.0 architecture design" in text or "v0.3.0 架构设计" in text
         assert "Architecture Scope Gate P0" in text
         assert "Architecture Context Projection P1" in text
@@ -593,7 +595,7 @@ def test_living_docs_cover_debug_channel_hardened_agy_ci_and_layered_architectur
             assert term in text, (name, term)
 
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    v032_section = changelog.split("## 0.3.2", 1)[1].split("## 0.3.1", 1)[0]
+    candidate = changelog.split("## 0.4.0", 1)[1].split("## 0.3.2", 1)[0]
     for term in (
         "HARNESS_DEBUG",
         "diagnostics.py",
@@ -603,7 +605,7 @@ def test_living_docs_cover_debug_channel_hardened_agy_ci_and_layered_architectur
         "install-agy.sh",
         "python -m ruff check src tests",
     ):
-        assert term in v032_section, ("CHANGELOG.md", term)
+        assert term in candidate, ("CHANGELOG.md", term)
 
     architecture = (REPO / "docs/architecture.md").read_text(encoding="utf-8")
     for term in (
@@ -632,14 +634,14 @@ def test_living_docs_cover_flat_retention_and_two_phase_retention_prune():
             assert term in text, (name, term)
 
     changelog = (REPO / "CHANGELOG.md").read_text(encoding="utf-8")
-    v032_section = changelog.split("## 0.3.2", 1)[1].split("## 0.3.1", 1)[0]
+    candidate = changelog.split("## 0.4.0", 1)[1].split("## 0.3.2", 1)[0]
     for term in (
         "retention_prune.py",
         "harness retention prune",
         "RETENTION_ADVISORY",
         "ENAMETOOLONG",
     ):
-        assert term in v032_section, ("CHANGELOG.md", term)
+        assert term in candidate, ("CHANGELOG.md", term)
 
     architecture = (REPO / "docs/architecture.md").read_text(encoding="utf-8")
     for term in ("retention_prune.py", "task_replacement.py", "harness retention prune"):

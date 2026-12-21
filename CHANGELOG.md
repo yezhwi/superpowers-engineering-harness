@@ -2,9 +2,28 @@
 
 ## Unreleased
 
+## 0.4.0
+
+Unreleased development candidate. The latest published version is [v0.3.2](https://github.com/yezhwi/superpowers-engineering-harness/releases/tag/v0.3.2). Read the [upgrade and rollback guide](docs/upgrade-v0.4.0.md) before writing new formats.
+
+### Compatibility and features
+
+- Restrict runtime and npm installation to macOS. Python remains 3.11 or newer. `scripts/install-agy.sh` now verifies an isolated versioned CLI before switching the launcher.
+- Add opt-in stable storage and explicit migration. Existing unbound projects can keep their legacy layout. Do not point older writers at a bound store.
+- Add native Plan v3 surface append, related batch Finding closure and explicit terminal proof maintenance. Critical related closure requires approval. Existing Plan v2 records are not automatically upgraded.
+- Flatten legacy replacement slots to avoid `ENAMETOOLONG`. `RETENTION_ADVISORY` is informational. `harness retention prune` previews the plan; `retention_prune.py` requires explicit apply and a matching plan ID to remove eligible slots.
+
+### Reliability and performance
+
+- Bound command output, separate pytest logs from container reports, and preserve primary timeout and cancellation errors. Reject invalid, oversized or incomplete reports.
+- Detect cycles and duplicate IDs in YAML fragment lookups, including pair entries. Check the digest and ID against the same local bytes.
+- Derive Finding paths and maintenance records in one observed pass per Context capture phase. Keep independent freshness checks. Prune forced Plan proof choices without hiding ambiguous minimum covers.
+- Split command handling into `src/harness/commands/`, `cli_parser.py` and shared `publication_core.py` primitives. `HARNESS_DEBUG` enables bounded stderr diagnostics via `diagnostics.py`.
+- Add macOS CI with `python -m ruff check src tests`, targeted Python 3.11/3.12 tests and a separate manual regression job.
+
 ## 0.3.2
 
-Development candidate; implementation and documentation are present, with historical acceptance qualifications summarized in the [delivery status](docs/superpowers/reports/v032-context-efficiency.md#v032-delivery-status). This is not a release record: tag, publication, and deployment remain separately authorized and are not established here.
+[Released 2026-10-28](https://github.com/yezhwi/superpowers-engineering-harness/releases/tag/v0.3.2). The [delivery status](docs/superpowers/reports/v032-context-efficiency.md#v032-delivery-status) records historical task acceptance, not verification of later changes.
 
 ### Added
 
@@ -18,16 +37,8 @@ Development candidate; implementation and documentation are present, with histor
 - Add a shared remediation registry and read-only `harness explain <CODE>`. Known Plan mutation, Gate preflight, implementation-admission and related-evidence failures include operator guidance; related-test coverage errors show a full example rather than requiring another `--help` call.
 - Add `harness check admission` to aggregate independent implementation-entry defects and explicit `harness plan sync-fingerprint` for empty execution records only. Execution history cannot be rebound. Printed `Next:` guidance never executes a recovery command.
 - Suggest near-match subcommands and unknown long options. Option suggestions are limited to the selected command, exclude ambiguous/low-confidence matches and arguments after `--`, and preserve invalid-usage exit code 2 without automatic correction.
-- Add Layer 0 stdlib-only opt-in CLI diagnostic channel (`src/harness/diagnostics.py`, enabled strictly via `HARNESS_DEBUG=1`/`true`/`yes`/`on`) emitting bounded (`<= 4096` chars) single-line ASCII JSONL events to `stderr` without polluting `stdout`, touching global `logging`, or raising on stream errors; pinned in `reader_identity()` and isolated from `context/dependency_closure`.
-- Flatten legacy task-replacement retention in `src/harness/task_replacement.py` (iteratively hoisting nested `task-replacement-<32hex>` slots to depth 1 via `dir_fd` + `move_noreplace` + `st_dev` verification, eliminating recursive nesting and `ENAMETOOLONG` while preserving all original inodes), emit non-blocking `RETENTION_ADVISORY` on `stderr` when retained slots reach threshold, and add two-phase safe manual cleanup (`src/harness/retention_prune.py` / `harness retention prune [--apply --plan-id <digest>] [--keep <N>]`, pinned in `reader_identity()`, enforcing `publication_admission`, empty `.transactions/`, component-wise `O_NOFOLLOW`, strict allowlist, and legacy-only layout admission).
 
 ### Fixed
-
-- Complete macOS-only architecture hardening, deep control-plane/gate/CLI modularization, and repository engineering baseline (`TASK-120`–`TASK-130`):
-  - **Runtime efficiency**: lazy-load `controlplane` in `cli.py`, cache compiled `schema_resources` validators, and deduplicate `workspace.snapshot()` / `quality_gate` double snapshots.
-  - **Deep architecture decoupling**: extract Layer 0 `src/harness/errors.py`, Layer 1 `src/harness/publication_core.py` (shared POSIX `dir_fd`/`O_NOFOLLOW`/atomic-write primitives), and `src/harness/cli_parser.py`; decompose `quality_gate._evaluate_gate()`, `cli._main()`, `controlplane.py` (into 8 cohesive modules under `src/harness/commands/` unified behind `controlplane.harness_root()` while preserving dynamic `monkeypatch` parity), `cmd_transition`, `FileContextSource.load`, and `cmd_align` (all `C901 <= 25`, enforced with `--ignore-noqa`); close remaining cross-module private seam imports with public internal seams (`require_migration_plan`, `DirectoryOperation.load_state`, `load_stable_context`, `project_context`, `context_paths`) and harden `cli.main()` CWD restoration against deleted `original_dir` and non-`Sized` `argv` iterators.
-  - **macOS-only & installer parity**: remove dead Windows/Linux compatibility shims (`sys.platform == "darwin"` enforced by AST guards) and harden `scripts/install-agy.sh` to match `scripts/install-pi.sh` (Python `>= 3.11` & semver checks, `.install.lock`, isolated versioned venv, `harness --help` + `schema_versions()` verification, atomic launcher swap, and skill backup/rollback).
-  - **Engineering baseline & CI**: enforce explicit UTF-8 text I/O and zero `BLE001` broad catches across `src/` and `tests/`, extract shared `tests/conftest.py`, clear all repository lint warnings, and enforce `python -m ruff check src tests` plus targeted tests in `.github/workflows/ci.yml` on macOS.
 
 - Close seven reviewed P1 gaps (`8f19300`): shared FAST/full Finding proof checks; receipt HEAD/fingerprint binding and staged-path protection; bounded no-follow source reads; recoverable alignment publication; explicit blocker routes; committed results preserved across diagnostic/cleanup failures. Follow-up `e66a842` keeps root acceptance-artifacts opaque with original inodes retained, corrects skill bootstrap guidance, and suppresses continuation hints on authority HALT.
 - Complete bounded advisory and regression-oracle followups (`3bfff30`, `e4efdc8`): committed collector outcomes remain distinct from housekeeping errors, shell wrappers share supported parsing, same-task proposed Decisions block early admission, freshness/risk identities are documented, and cwd-relative/wrong-selector plus cleanup/cancellation controls are strengthened.
