@@ -92,7 +92,8 @@ def _fragment_count(value: object, fragment: str) -> int:
         remaining -= 1
         if remaining < 0 or len(ancestors) > 128 or id(item) in ancestors:
             raise ContextBuildError("CONTEXT_REFERENCE_BROKEN", "cyclic or excessive fragment traversal")
-        if not isinstance(item, (dict, list)):
+        # PyYAML represents !!pairs and !!omap entries as key/value tuples.
+        if not isinstance(item, (dict, list, tuple)):
             return 0
         ancestors.add(id(item))
         matches = int(isinstance(item, dict) and item.get("id") == fragment)
@@ -135,7 +136,7 @@ def resolve_reference(repo_root: Path, reference: dict) -> None:
                 raise ContextBuildError(
                     "CONTEXT_REFERENCE_BROKEN", f"fragment not unique: {fragment}"
                 )
-    except (OSError, yaml.YAMLError, RecursionError) as exc:
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, RecursionError) as exc:
         raise ContextBuildError(
             "CONTEXT_REFERENCE_BROKEN", f"cannot resolve {filename}"
         ) from exc

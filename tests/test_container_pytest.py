@@ -152,7 +152,7 @@ def test_admit_does_not_rewrite_an_old_receipt(tmp_path):
     assert receipt.read_bytes() == before
 
 
-def _run_reporter(root: Path, args, filename, source):
+def _run_reporter(root: Path, args, filename, source, *, extra_env=None):
     tests = root / "tests"
     tests.mkdir(parents=True)
     (tests / filename).write_text(source)
@@ -165,6 +165,7 @@ def _run_reporter(root: Path, args, filename, source):
         "HARNESS_CONTAINER_ROOT": str(root),
         "HARNESS_PYTEST_ARGS": json.dumps(args),
         "PYTHONDONTWRITEBYTECODE": "1",
+        **(extra_env or {}),
     }
     completed = subprocess.run(
         [sys.executable, str(REPORTER)], cwd=root, env=env, capture_output=True, text=True, check=False,
@@ -176,6 +177,25 @@ def test_reporter_discards_uncaptured_binary_log_without_corrupting_report(tmp_p
     code, report = _run_reporter(
         tmp_path, ['-s', 'tests/test_sample.py'], 'test_sample.py',
         'import sys\ndef test_one():\n    sys.stdout.buffer.write(b"log" * 100000)\n',
+    )
+    assert code == 0
+    assert report['passed'] == [str(tmp_path / 'tests/test_sample.py') + '::test_one']
+
+
+def test_reporter_isolates_pytest_import_stdout(tmp_path):
+    (tmp_path / 'sitecustomize.py').write_text(
+        'import os, sys\n'
+        'class Probe:\n'
+        '    def find_spec(self, fullname, path, target=None):\n'
+        '        if fullname == "pytest":\n'
+        '            os.write(1, b"startup\\n")\n'
+        '            os.environ["PROBE_RAN"] = "yes"\n'
+        'sys.meta_path.insert(0, Probe())\n'
+    )
+    code, report = _run_reporter(
+        tmp_path, ['tests/test_sample.py'], 'test_sample.py',
+        'import os\ndef test_one(): assert os.environ["PROBE_RAN"] == "yes"\n',
+        extra_env={'PYTHONPATH': str(tmp_path)},
     )
     assert code == 0
     assert report['passed'] == [str(tmp_path / 'tests/test_sample.py') + '::test_one']

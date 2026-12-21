@@ -4,8 +4,6 @@ import json
 import os
 import sys
 
-import pytest
-
 _state = None
 
 
@@ -57,8 +55,9 @@ def pytest_internalerror(excrepr, excinfo):
         _state["errors"] += 1
 
 
-@pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
+    import pytest
+
     yield
     if (_state is not None and call.when == "call" and call.excinfo is not None
             and isinstance(call.excinfo.value, (AssertionError, pytest.fail.Exception))):
@@ -94,6 +93,10 @@ def _document(exit_code, root):
 
 
 def main(report):
+    # Import hooks can write to fd 1. Load pytest only after stdout isolation.
+    import pytest
+
+    pytest.hookimpl(hookwrapper=True)(pytest_runtest_makereport)
     required = ("HARNESS_RUN_ID", "HARNESS_ATTEMPT", "HARNESS_COMMAND", "HARNESS_TARGET",
                 "HARNESS_SOURCE_FINGERPRINT", "HARNESS_CONTAINER_ROOT", "HARNESS_PYTEST_ARGS")
     if any(not os.environ.get(name) for name in required):

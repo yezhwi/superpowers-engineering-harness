@@ -219,7 +219,10 @@ def test_github_actions_ci_workflow_and_src_utf8_text_io_discipline():
     assert "test_container_pytest.py" in raw_workflow
     assert "test_classification_body_io_is_not_relabelled_as_teardown" in raw_workflow
     assert "workflow_dispatch" in workflow.get("on", workflow.get(True, {}))
-    assert workflow["jobs"]["regression"]["if"] == "github.event_name == 'workflow_dispatch'"
+    regression = workflow["jobs"]["regression"]
+    assert regression["if"] == "github.event_name == 'workflow_dispatch'"
+    checkout = next(step for step in regression["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout.get("with", {}).get("fetch-depth") == 0
 
     missing_utf8 = []
     for path in sorted((REPO / "src" / "harness").rglob("*.py")):

@@ -379,7 +379,9 @@ def test_fragment_resolution_requires_exactly_one_record(
     'items: [&record {id: A}, *record]',
     '[' * 140 + '{id: A}' + ']' * 140,
     'items: [{id: A}, &b [1,2,3,4,5,6,7,8,9,0]' + ', *b' * 10000 + ']',
-], ids=['cycle', 'repeated-id', 'depth', 'work'])
+    'id: A\nloop: &p !!pairs [key: *p]',
+    'id: A\nother: !!omap [x: {id: A}]',
+], ids=['cycle', 'repeated-id', 'depth', 'work', 'pairs-cycle', 'omap-duplicate'])
 def test_fragment_traversal_rejects_invalid_graphs(tmp_path, content):
     from harness.context.freshness import file_version
     from harness.context.integrity import resolve_reference
@@ -388,6 +390,31 @@ def test_fragment_traversal_rejects_invalid_graphs(tmp_path, content):
     path.write_text(content)
     with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN'):
         resolve_reference(tmp_path, {'ref': 'records.yaml#A', 'sha256': file_version(path)})
+
+
+@pytest.mark.parametrize('tag', ['!!pairs', '!!omap'])
+def test_fragment_finds_unique_record_inside_yaml_pair(tmp_path, tag):
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+
+    path = tmp_path / 'records.yaml'
+    path.write_text(f'items: {tag} [key: {{id: A}}]')
+    resolve_reference(tmp_path, {'ref': 'records.yaml#A', 'sha256': file_version(path)})
+
+
+def test_fragment_invalid_utf8_checks_digest_before_decoding(tmp_path):
+    from harness.context.freshness import file_version
+    from harness.context.integrity import resolve_reference
+
+    path = tmp_path / 'records.yaml'
+    path.write_bytes(b'id: A\n')
+    reference = {'ref': 'records.yaml#A', 'sha256': file_version(path)}
+    path.write_bytes(b'id: A\n\xff')
+    with pytest.raises(ContextBuildError, match='CONTEXT_STALE'):
+        resolve_reference(tmp_path, reference)
+    reference['sha256'] = file_version(path)
+    with pytest.raises(ContextBuildError, match='CONTEXT_REFERENCE_BROKEN'):
+        resolve_reference(tmp_path, reference)
 
 
 def test_fragment_reads_one_snapshot_and_scope_still_rechecks(tmp_path, monkeypatch):

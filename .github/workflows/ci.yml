@@ -70,9 +70,11 @@ jobs:
             tests/test_context_integrity.py::test_fragment_hash_and_id_must_describe_the_same_bytes \
             tests/test_context_integrity.py::test_fragment_resolution_requires_exactly_one_record \
             tests/test_context_integrity.py::test_fragment_traversal_rejects_invalid_graphs \
+            tests/test_context_integrity.py::test_fragment_finds_unique_record_inside_yaml_pair \
+            tests/test_context_integrity.py::test_fragment_invalid_utf8_checks_digest_before_decoding \
             tests/test_context_integrity.py::test_fragment_shared_child_without_matching_id_is_not_a_cycle \
             tests/test_storage_context.py::test_archive_fragment_requires_one_matching_record \
-            tests/test_storage_context.py::test_archive_fragment_rejects_cyclic_yaml \
+            tests/test_storage_context.py::test_archive_fragment_rejects_invalid_yaml_or_graph \
             tests/test_collect_evidence.py::test_collector_owner_teardown_reports_real_commit_state \
             tests/test_publication_admission.py::test_classification_body_io_is_not_relabelled_as_teardown
 
@@ -83,6 +85,9 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Schema compatibility tests read the historical dc4cd9d baseline.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
